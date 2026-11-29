@@ -20,7 +20,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 class EvidenceState(str, Enum):
     """Strict epistemic state of scientific evidence.
-    
+
     A hypothesis must never jump directly from SIMULATED to ACCEPTED LAW.
     """
     SIMULATED = "SIMULATED"
@@ -148,7 +148,7 @@ class CandidateHypothesis(BaseModel):
     concept: Optional[ScientificConcept] = None
     parameters: Dict[str, float] = Field(default_factory=dict)
     parameter_uncertainties: Dict[str, float] = Field(default_factory=dict)
-    
+
     # Tri-Metric Evaluation (Never collapsed into one single metric)
     simulator_fit_r2: float = Field(ge=-1.0, le=1.0, default=0.0)
     empirical_score_r2: Optional[float] = None
@@ -156,7 +156,7 @@ class CandidateHypothesis(BaseModel):
 
     complexity_penalty: float = 0.0
     evidence_state: EvidenceState = EvidenceState.SIMULATED
-    
+
     falsifiers: List[FalsificationCondition] = Field(default_factory=list)
     candidate_library: List[str] = Field(default_factory=list)
     observed_variables: List[str] = Field(default_factory=list)
@@ -173,7 +173,7 @@ class DiscriminatingExperiment(BaseModel):
     description: str
     target_intervention: Dict[str, Any]  # e.g. {"mass": 2.0, "initial_velocity": 5.0}
     predicted_outcomes: Dict[str, float]  # hypothesis_id -> predicted numeric outcome
-    
+
     # Information gain metric: E[V] = InfoGain - Cost - Risk
     expected_information_gain: float = Field(ge=0.0, description="Expected entropy reduction in nats/bits")
     measurement_cost: float = Field(ge=0.0, default=1.0)
@@ -187,7 +187,7 @@ class DiscriminatingExperiment(BaseModel):
 
 class Inquiry(BaseModel):
     """The central scientific inquiry object in CHIMERA.
-    
+
     Tracks the full lifecycle of a question:
     world -> anomaly -> question -> world model -> competing hypotheses
     -> discriminating experiment -> surprise/evidence -> belief revision -> next question.
@@ -199,17 +199,17 @@ class Inquiry(BaseModel):
     question: str
     domain: str
     motivation_anomaly: Optional[AnomalyRecord] = None
-    
+
     world_model: ScientificWorldModel
     competing_hypotheses: List[CandidateHypothesis] = Field(default_factory=list)
     proposed_experiments: List[DiscriminatingExperiment] = Field(default_factory=list)
-    
+
     # Bayesian posterior belief distribution across competing hypotheses
     belief_distribution: Dict[str, float] = Field(default_factory=dict)
-    
+
     status: EvidenceState = EvidenceState.SIMULATED
     insufficient_evidence_reason: Optional[str] = None
-    
+
     unresolved_contradictions: List[str] = Field(default_factory=list)
     next_best_question: Optional[str] = None
     created_at: str = Field(default_factory=lambda: datetime.utcnow().isoformat())
@@ -235,5 +235,5 @@ class Inquiry(BaseModel):
         total = sum(unnorm_post.values())
         if total > 0:
             self.belief_distribution = {h_id: prob / total for h_id, prob in unnorm_post.items()}
-        
+
         self.updated_at = datetime.utcnow().isoformat()

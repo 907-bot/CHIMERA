@@ -165,4 +165,3 @@ class Hypothesis(BaseModel):
             f"[{self.status} / {self.evidence_state}] {self.solver} | {self.world_name} | "
             f"Eq: {self.candidate_equation} | Sim-R²={r2_sim:.4f} | Emp-R²={r2_emp:.4f} | Conf={self.scientific_confidence:.2f}"
         )
-

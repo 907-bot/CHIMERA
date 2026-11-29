@@ -1,6 +1,7 @@
 import os
+import uuid
 from pathlib import Path
-from typing import List, Optional, Dict, Any, Tuple
+from typing import List, Optional, Dict, Any, Tuple, Union
 import numpy as np
 from fastapi import FastAPI, HTTPException, Query
 from fastapi.staticfiles import StaticFiles
@@ -595,10 +596,46 @@ def get_hypothesis_lineage(hypothesis_id: str):
 # Phase 5: Multiverse & Cross-World Discovery Routes (CHIMERA v0.4)
 # ---------------------------------------------------------------------------
 
+class RunWorldFamilyRequest(BaseModel):
+    family_id: Optional[str] = None
+    family_type: Union[WorldFamilyType, str] = WorldFamilyType.FAMILY_A_INITIAL_CONDITIONS
+    base_config: Optional[WorldConfig] = None
+    num_worlds: int = Field(default=10, ge=1)
+    steps_per_world: Optional[int] = None
+    steps: Optional[int] = None
+    parameter_sweep_key: Optional[str] = None
+    parameter_sweep_values: Optional[List[float]] = None
+    chaos_perturbation_epsilon: float = 1e-8
+
+
 @app.post("/api/v1/multiverse/run-family")
-def run_world_family(spec: WorldFamilySpec):
+def run_world_family(req: Union[WorldFamilySpec, RunWorldFamilyRequest]):
     """Execute a parallel World Family (Family A, B, C, or D) and detect invariants/chaos."""
     try:
+        if isinstance(req, WorldFamilySpec):
+            spec = req
+        else:
+            fam_str = str(req.family_type).lower()
+            if "family_b" in fam_str or "chaos" in fam_str or "lyapunov" in fam_str:
+                fam_type = WorldFamilyType.FAMILY_B_CHAOS_LYAPUNOV
+            elif "family_c" in fam_str or "param" in fam_str or "sweep" in fam_str:
+                fam_type = WorldFamilyType.FAMILY_C_PARAMETER_SWEEP
+            elif "family_d" in fam_str or "branch" in fam_str:
+                fam_type = WorldFamilyType.FAMILY_D_BRANCHING_CHECKPOINT
+            else:
+                fam_type = WorldFamilyType.FAMILY_A_INITIAL_CONDITIONS
+
+            steps = req.steps_per_world or req.steps or 50
+            spec = WorldFamilySpec(
+                family_id=req.family_id or f"fam_{uuid.uuid4().hex[:8]}",
+                family_type=fam_type,
+                base_config=req.base_config or WorldConfig(),
+                num_worlds=req.num_worlds,
+                steps_per_world=steps,
+                parameter_sweep_key=req.parameter_sweep_key,
+                parameter_sweep_values=req.parameter_sweep_values,
+                chaos_perturbation_epsilon=req.chaos_perturbation_epsilon,
+            )
         result = multiverse_orchestrator.run_family(spec)
         return result.model_dump()
     except Exception as e:
@@ -630,13 +667,30 @@ def branch_checkpoint_timeline(
     """Branch multiple child timelines from a parent checkpoint at step k."""
     if not req.branch_specs:
         raise HTTPException(status_code=400, detail="Must provide at least one WorldBranchSpec.")
-    
+
     timelines = multiverse_orchestrator.run_family_d(
         base_config=req.base_config,
         total_steps=req.total_steps,
         branch_specs=req.branch_specs,
     )
-    
+
+    # Persist all branched child trajectories and branch events into DuckDB
+    for w_id, traj in timelines.items():
+        if traj:
+            storage.store_trajectory(traj)
+            storage.store_event(SimEvent(
+                event_id=f"branch_ev_{uuid.uuid4().hex[:8]}",
+                world_id=w_id,
+                step=traj[0].step,
+                time=traj[0].time,
+                event_type=EventType.TIMELINE_BRANCHED,
+                payload={
+                    "parent_world_id": req.base_config.world_id,
+                    "child_world_id": w_id,
+                    "total_steps": len(traj),
+                }
+            ))
+
     summary = {
         w_id: {
             "total_steps": len(traj),
@@ -730,7 +784,7 @@ def simulate_artificial_life(
     engine = EvolutionaryEngine(seed=seed, speciation_threshold=speciation_threshold)
     sim_result = engine.run_simulation(initial_population_size=initial_population, total_steps=total_steps)
     report = biologist_agent.analyze_simulation(sim_result)
-    
+
     return {
         "simulation_id": sim_result.simulation_id,
         "total_steps": sim_result.total_steps,
@@ -753,11 +807,11 @@ def evaluate_collective_emergence(
 ):
     """Evaluate information-theoretic collective emergence (Transfer Entropy & Swarm Polarization)."""
     detector = EmergenceDetector()
-    
+
     # Generate representative swarming test trajectory
     vel_history = []
     sig_history = [[float(np.sin(t * 0.1))] for t in range(steps)]
-    
+
     for t in range(steps):
         heading = np.sin(t * 0.08)
         step_vels = [
@@ -765,13 +819,13 @@ def evaluate_collective_emergence(
             for i in range(num_agents)
         ]
         vel_history.append(step_vels)
-    
+
     # 2 signals for transfer entropy
     sig_0 = [float(np.sin(t * 0.1)) for t in range(steps)]
     sig_1 = [float(np.sin(t * 0.1 - 0.05)) for t in range(steps)]
-    
+
     metrics = detector.evaluate_swarm_trajectory(vel_history, [sig_0, sig_1])
-    
+
     sim_res = SocialSimulationResult(
         total_steps=steps,
         num_agents=num_agents,
@@ -779,7 +833,7 @@ def evaluate_collective_emergence(
         mean_energy_history=[30.0] * steps,
         polarization_history=[metrics.swarm_polarization] * steps,
     )
-    
+
     report = social_scientist_agent.analyze_social_dynamics(sim_res)
     return report.model_dump()
 
@@ -832,10 +886,10 @@ def simulate_cosmology_trajectory(req: Optional[SimulateCosmologyRequest] = None
         bodies=r.bodies,
     )
     engine = NBodyCosmologyEngine(cfg)
-    
+
     current_bodies = r.bodies
     trajectory = []
-    
+
     for step in range(r.steps):
         body_snapshots = [
             {
@@ -848,19 +902,19 @@ def simulate_cosmology_trajectory(req: Optional[SimulateCosmologyRequest] = None
             }
             for b in current_bodies
         ]
-        
+
         pos = np.array([b.position for b in current_bodies])
         vel = np.array([b.velocity for b in current_bodies])
         masses = np.array([b.mass for b in current_bodies])
         ke = 0.5 * np.sum(masses * np.sum(vel**2, axis=-1))
-        
+
         pe = 0.0
         n = len(current_bodies)
         for i in range(n):
             for j in range(i + 1, n):
                 dist = np.linalg.norm(pos[i] - pos[j]) + r.softening
                 pe -= r.g_grav * masses[i] * masses[j] / dist
-                
+
         trajectory.append({
             "step": step,
             "time": round(step * r.dt, 4),
@@ -870,11 +924,27 @@ def simulate_cosmology_trajectory(req: Optional[SimulateCosmologyRequest] = None
             "total_energy": round(float(ke + pe), 4),
         })
         current_bodies = engine.step(current_bodies)
-        
+
     e_init = trajectory[0]["total_energy"]
     e_final = trajectory[-1]["total_energy"]
     drift_pct = round(abs(e_final - e_init) / max(abs(e_init), 1e-6) * 100, 6)
-    
+
+    # Persist genuine 3D cosmology trajectory and recording event into DuckDB
+    storage.store_cosmology_trajectory(cfg.world_id, r.dt, trajectory)
+    storage.store_event(SimEvent(
+        event_id=f"cosmo_ev_{uuid.uuid4().hex[:8]}",
+        world_id=cfg.world_id,
+        step=r.steps,
+        time=round(r.steps * r.dt, 4),
+        event_type=EventType.COSMOLOGY_TRAJECTORY_RECORDED,
+        payload={
+            "total_steps": r.steps,
+            "dt": r.dt,
+            "energy_drift_pct": drift_pct,
+            "body_count": len(r.bodies),
+        }
+    ))
+
     return {
         "world_id": cfg.world_id,
         "total_steps": r.steps,
@@ -883,6 +953,23 @@ def simulate_cosmology_trajectory(req: Optional[SimulateCosmologyRequest] = None
         "final_energy": e_final,
         "energy_drift_pct": drift_pct,
         "trajectory": trajectory,
+    }
+
+
+@app.get("/api/v1/cosmology/trajectory/{world_id}")
+def get_cosmology_trajectory(
+    world_id: str,
+    start_step: int = Query(0, ge=0),
+    end_step: Optional[int] = Query(None, ge=0),
+):
+    """Query 3D cosmological N-body trajectory frames from DuckDB."""
+    frames = storage.query_cosmology_trajectory(world_id, start_step=start_step, end_step=end_step)
+    if not frames:
+        raise HTTPException(status_code=404, detail=f"No 3D trajectory records found for world {world_id}")
+    return {
+        "world_id": world_id,
+        "count": len(frames),
+        "trajectory": frames,
     }
 
 
@@ -1054,7 +1141,7 @@ def apply_measurement_model(req: MeasureRequest):
     model = MeasurementModel(inst)
     t_arr = np.array(req.t)
     x_arr = np.array(req.x_true)
-    
+
     t_obs, y_obs, err = model.measure(t_arr, x_arr)
 
     return {
@@ -1083,4 +1170,3 @@ def audit_hypothesis_constitutionally(
 if __name__ == "__main__":
     import uvicorn
     uvicorn.run(app, host="0.0.0.0", port=8000)
-

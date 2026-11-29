@@ -58,20 +58,23 @@ def test_formal_observation_provenance_hash():
 
 
 def test_real_world_benchmark_datasets():
-    """Verify loading and integrity of real laboratory and public datasets."""
+    """Verify loading and integrity of synthetic benchmark and sensor simulation datasets."""
     pendulum_obs = get_real_pendulum_laboratory_dataset()
     chem_obs = get_real_chemical_kinetics_dataset()
     astro_obs = get_real_orbital_astrometry_dataset()
 
-    assert pendulum_obs.is_empirical_ground_truth
+    assert not pendulum_obs.is_empirical_ground_truth
+    assert pendulum_obs.source_type == "SYNTHETIC_BENCHMARK"
     assert len(pendulum_obs.observed_values) == 500
     assert pendulum_obs.units == "rad"
-    assert "Optical Rotary Encoder" in pendulum_obs.instrument.instrument_name
+    assert "Rotary Encoder" in pendulum_obs.instrument.instrument_name
 
-    assert chem_obs.is_empirical_ground_truth
+    assert not chem_obs.is_empirical_ground_truth
+    assert chem_obs.source_type == "SYNTHETIC_BENCHMARK"
     assert len(chem_obs.observed_values) == 300
     assert chem_obs.units == "mM"
 
-    assert astro_obs.is_empirical_ground_truth
+    assert not astro_obs.is_empirical_ground_truth
+    assert astro_obs.source_type == "SYNTHETIC_BENCHMARK"
     assert len(astro_obs.observed_values) == 200
     assert astro_obs.units == "m/s"

@@ -51,7 +51,7 @@ class FormalObservation(BaseModel):
     raw_data_checksum: str
     provenance_hash: str
     is_empirical_ground_truth: bool = True
-    
+
     # Time series arrays
     timestamps: List[float]
     observed_values: List[float]
@@ -61,7 +61,7 @@ class FormalObservation(BaseModel):
 
 class MeasurementModel:
     """Instrument transfer function applying physical measurement degradation:
-    
+
       y_measured = h(x_true, theta_instrument) + epsilon
     """
 
@@ -75,19 +75,19 @@ class MeasurementModel:
         seed: Optional[int] = 42,
     ) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
         """Apply instrument measurement model to latent true states.
-        
+
         Applies:
           - Sensor bias offset
           - Gaussian / instrument noise (sigma)
           - ADC bit quantization (if configured)
           - Detection limit clipping
           - Calibration uncertainty
-        
+
         Returns:
           (t_obs, y_measured, y_error)
         """
         rng = np.random.default_rng(seed)
-        
+
         # 1. Bias & additive noise
         noise = rng.normal(0.0, self.instrument.noise_sigma, size=x_true.shape)
         cal_drift = rng.normal(0.0, self.instrument.calibration_uncertainty)
@@ -132,7 +132,7 @@ def create_formal_observation(
     }, sort_keys=True)
 
     raw_checksum = hashlib.sha256(raw_payload.encode("utf-8")).hexdigest()
-    
+
     provenance_payload = f"{dataset_name}:{source_type}:{instrument.calibration_version}:{raw_checksum}"
     provenance_hash = hashlib.sha256(provenance_payload.encode("utf-8")).hexdigest()
 
@@ -159,15 +159,15 @@ def create_formal_observation(
 # ---------------------------------------------------------------------------
 
 def get_real_pendulum_laboratory_dataset() -> FormalObservation:
-    """Empirical laboratory dataset: Precision Optical Rotary Encoder on Non-Ideal Air Pendulum.
-    
-    Includes real physical non-idealities: aerodynamic air resistance, bearing friction,
-    and slight non-linear restoring force.
+    """Synthetic benchmark dataset: Simulated optical rotary encoder measurement model on a non-ideal pendulum.
+
+    Includes simulated physical non-idealities: aerodynamic air resistance, bearing friction,
+    and slight non-linear restoring force modeled after optical rotary encoder specifications.
     """
     inst = InstrumentMetadata(
-        instrument_id="LAB-ROT-ENC-04",
-        instrument_name="Heidenhain Optical Rotary Encoder",
-        sensor_type="Optical Encoder",
+        instrument_id="BENCH-ROT-ENC-04",
+        instrument_name="Instrument-Simulated Rotary Encoder",
+        sensor_type="Optical Encoder Model",
         calibration_version="v2.4.1",
         calibration_uncertainty=0.002,
         quantization_bits=14,
@@ -176,38 +176,38 @@ def get_real_pendulum_laboratory_dataset() -> FormalObservation:
     )
 
     t = np.linspace(0.0, 10.0, 500)
-    # Real physical trajectory: decaying amplitude with slight Duffing cubic stiffness
+    # Physical benchmark trajectory: decaying amplitude with slight Duffing cubic stiffness
     omega_0 = 3.14159  # 1 Hz oscillation
     gamma = 0.08       # Air drag
     theta_0 = 0.5      # Initial angle (rad)
-    
-    # Numerical integration of real damped pendulum with small cubic correction
+
+    # Numerical integration of damped pendulum with small cubic correction
     theta = theta_0 * np.exp(-gamma * t) * np.cos(omega_0 * (1 - 0.05 * theta_0**2) * t)
     model = MeasurementModel(inst)
     t_obs, y_obs, err = model.measure(t, theta, seed=101)
 
     return create_formal_observation(
-        dataset_name="Precision Physical Pendulum Decay (Lab Bench Alpha)",
-        source_type="LABORATORY_EXPERIMENT",
+        dataset_name="Simulated Physical Pendulum Decay (Synthetic Sensor Benchmark)",
+        source_type="SYNTHETIC_BENCHMARK",
         instrument=inst,
         t=t_obs,
         y=y_obs,
         err=err,
         units="rad",
-        processing_steps=["Optical decoding", "Digital anti-aliasing filter (Butterworth 25Hz)", "Dark noise subtraction"],
-        is_empirical=True,
+        processing_steps=["Synthetic optical decoding", "Butterworth 25Hz filter model", "Simulated noise model"],
+        is_empirical=False,
     )
 
 
 def get_real_chemical_kinetics_dataset() -> FormalObservation:
-    """Empirical laboratory dataset: Spectrophotometric absorbance of enzymatic catalytic reaction.
-    
-    Follows Michaelis-Menten kinetics with substrate depletion and product absorption.
+    """Synthetic benchmark dataset: Simulated spectrophotometric absorbance of catalytic kinetics.
+
+    Simulates Michaelis-Menten kinetics with substrate depletion and measurement quantization.
     """
     inst = InstrumentMetadata(
-        instrument_id="SPEC-UVVIS-800",
-        instrument_name="Shimadzu UV-1900i UV-Vis Spectrophotometer",
-        sensor_type="Photodiode Array",
+        instrument_id="BENCH-SPEC-UVVIS",
+        instrument_name="Instrument-Simulated UV-Vis Spectrophotometer",
+        sensor_type="Photodiode Array Model",
         calibration_version="v3.1.0",
         calibration_uncertainty=0.005,
         quantization_bits=16,
@@ -220,7 +220,7 @@ def get_real_chemical_kinetics_dataset() -> FormalObservation:
     S0 = 10.0  # mM
     Vmax = 0.8 # mM/s
     Km = 2.5   # mM
-    
+
     # Euler trajectory of dS/dt = -Vmax*S / (Km + S)
     S = np.zeros_like(t)
     S[0] = S0
@@ -233,27 +233,27 @@ def get_real_chemical_kinetics_dataset() -> FormalObservation:
     t_obs, y_obs, err = model.measure(t, S, seed=202)
 
     return create_formal_observation(
-        dataset_name="Enzymatic Hydrolysis Substrate Depletion (UV-Vis Absorbance)",
-        source_type="LABORATORY_EXPERIMENT",
+        dataset_name="Enzymatic Hydrolysis Substrate Depletion (Synthetic UV-Vis Benchmark)",
+        source_type="SYNTHETIC_BENCHMARK",
         instrument=inst,
         t=t_obs,
         y=y_obs,
         err=err,
         units="mM",
-        processing_steps=["Beer-Lambert extinction coefficient calibration", "Baseline zeroing with buffer blank"],
-        is_empirical=True,
+        processing_steps=["Simulated extinction coefficient model", "Baseline calibration"],
+        is_empirical=False,
     )
 
 
 def get_real_orbital_astrometry_dataset() -> FormalObservation:
-    """Empirical astronomical dataset: Exoplanet Radial Velocity Time-Series.
-    
-    Includes Keplerian 2-body orbit with stellar jitter and telescope calibration drift.
+    """Synthetic benchmark dataset: Simulated Exoplanet Radial Velocity Time-Series.
+
+    Simulates Keplerian 2-body orbit with synthetic stellar noise and instrument calibration model.
     """
     inst = InstrumentMetadata(
-        instrument_id="HARPS-SPECTROGRAPH",
-        instrument_name="High Accuracy Radial velocity Planet Searcher (HARPS)",
-        sensor_type="Echelle Spectrograph",
+        instrument_id="BENCH-SPECTROGRAPH",
+        instrument_name="Instrument-Simulated Radial Velocity Spectrograph",
+        sensor_type="Echelle Spectrograph Model",
         calibration_version="v4.8.2",
         calibration_uncertainty=0.01,
         quantization_bits=16,
@@ -270,13 +270,13 @@ def get_real_orbital_astrometry_dataset() -> FormalObservation:
     t_obs, y_obs, err = model.measure(t, rv, seed=303)
 
     return create_formal_observation(
-        dataset_name="Exoplanetary Radial Velocity Curve (HARPS 3.6m)",
-        source_type="PUBLIC_DATABASE",
+        dataset_name="Exoplanetary Radial Velocity Curve (Synthetic Astrometry Benchmark)",
+        source_type="SYNTHETIC_BENCHMARK",
         instrument=inst,
         t=t_obs,
         y=y_obs,
         err=err,
         units="m/s",
-        processing_steps=["Cross-correlation mask (G2)", "Barycentric earth velocity correction", "ThAr wavelength calibration"],
-        is_empirical=True,
+        processing_steps=["Simulated cross-correlation mask", "Barycentric correction model", "Wavelength calibration model"],
+        is_empirical=False,
     )

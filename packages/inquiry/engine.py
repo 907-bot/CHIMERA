@@ -85,7 +85,7 @@ class InquiryEngine:
         candidate_interventions: List[Dict[str, Any]],
     ) -> List[DiscriminatingExperiment]:
         """Compute the expected information gain for candidate interventions to separate hypotheses.
-        
+
         Information gain formula:
           Entropy H(Prior) - Expected Entropy H(Posterior | Experiment)
         Net Experimental Value = Expected Information Gain - Measurement Cost - Risk Penalty
@@ -120,7 +120,7 @@ class InquiryEngine:
             # Compute variance of predictions as a proxy for discriminating power
             preds_array = np.array(list(predicted_outcomes.values()))
             pred_variance = float(np.var(preds_array))
-            
+
             # Information gain is higher when predictions are widely separated
             info_gain = float(min(h_prior, math.log(1.0 + pred_variance * 4.0)))
             net_val = info_gain - (0.15 * cost) - (0.25 * risk)
@@ -150,7 +150,7 @@ class InquiryEngine:
         noise_sigma: float = 0.05,
     ) -> Inquiry:
         """Record the measured outcome of an experiment and update Bayesian beliefs.
-        
+
         Also evaluates pre-registered falsification conditions and applies epistemic discipline.
         """
         inquiry = self._inquiries.get(inquiry_id)
@@ -180,7 +180,7 @@ class InquiryEngine:
         # Determine overall epistemic status
         probs = list(inquiry.belief_distribution.values())
         max_prob = max(probs) if probs else 0.0
-        
+
         # Epistemic discipline: If top hypothesis doesn't exceed confidence or predictions were too close
         if max_prob < 0.65 or len(probs) < 2:
             inquiry.status = EvidenceState.INCONCLUSIVE_INSUFFICIENT_EVIDENCE

@@ -18,7 +18,7 @@ from packages.metaevolution.constitutional_kernel import ConstitutionalKernel
 def test_inquiry_creation_from_anomaly():
     """Verify Inquiry instantiation with structured anomaly classification."""
     engine = InquiryEngine()
-    
+
     anomaly = AnomalyRecord(
         domain="Physics",
         anomaly_class=AnomalyClass.MODEL_INCOMPLETE,
@@ -152,7 +152,7 @@ def test_epistemic_discipline_insufficient_evidence():
 
     engine.formulate_competing_hypotheses(inq.inquiry_id, [h1, h2])
     experiments = engine.design_discriminating_experiments(inq.inquiry_id, [{"name": "Exp", "cost": 1.0, "risk": 0.0, "params": {"amplitude": 1.0}}])
-    
+
     # Execute with large measurement noise
     updated_inq = engine.execute_experiment(inq.inquiry_id, experiments[0].experiment_id, measured_outcome=-3.005, noise_sigma=0.5)
 

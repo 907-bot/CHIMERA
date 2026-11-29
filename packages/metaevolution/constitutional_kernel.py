@@ -65,7 +65,7 @@ class ConstitutionalKernel:
             b_val = hypothesis.parameters.get("b", 0.0)
             if b_val < -1e-6:
                 violations.append("Level 2 Physics Violation: Damping coefficient 'b' is negative (violates 2nd law of thermodynamics / passive dissipation).")
-        
+
         elif domain.lower() == "chemistry":
             # Concentration parameters must be non-negative
             for param_name, val in hypothesis.parameters.items():
@@ -82,11 +82,11 @@ class ConstitutionalKernel:
         # -------------------------------------------------------------
         sim_acc = max(0.0, hypothesis.simulator_fit_r2)
         emp_acc = hypothesis.empirical_score_r2 if hypothesis.empirical_score_r2 is not None else 0.0
-        
+
         # Simplicity metric (fewer terms / parameters = higher score)
         param_count = len(hypothesis.parameters)
         simplicity = 1.0 / (1.0 + 0.2 * param_count + 0.1 * len(hypothesis.equation))
-        
+
         # Robustness / Confidence
         confidence = hypothesis.scientific_confidence
 
@@ -117,7 +117,7 @@ class ConstitutionalKernel:
           Objective 1: Predictive accuracy (Sim + Emp R²)
           Objective 2: Simplicity (parsimony)
           Objective 3: Scientific confidence
-        
+
         Returns list of (hypothesis, pareto_rank) where rank 1 is non-dominated front.
         """
         if not hypotheses:

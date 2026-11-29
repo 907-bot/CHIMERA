@@ -1,7 +1,28 @@
 version: '3.8'
 
 services:
-  chimera-sim-engine:
+  chimera-api:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    command: uvicorn apps.api.main:app --host 0.0.0.0 --port 8000
+    ports:
+      - "8000:8000"
+    volumes:
+      - .:/app
+      - ./data:/app/data
+    environment:
+      - PYTHONUNBUFFERED=1
+      - CHIMERA_STORAGE_PATH=/app/data/observatory.duckdb
+      - CHIMERA_REGISTRY_PATH=/app/data/registry.db
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+    restart: unless-stopped
+
+  chimera-cli-sim:
     build:
       context: .
       dockerfile: Dockerfile
@@ -10,8 +31,11 @@ services:
       - .:/app
     environment:
       - PYTHONUNBUFFERED=1
+    profiles:
+      - cli
 
   redis-event-bus:
     image: redis:7-alpine
     ports:
       - "6379:6379"
+    restart: unless-stopped

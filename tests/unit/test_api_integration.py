@@ -52,6 +52,38 @@ def test_multiverse_branch_regression(client):
     assert data["parent_world_id"] == "test_parent_branch_world"
     assert "child_timeline_01" in data["timelines"]
 
+    # Verify child branch trajectory is stored in DuckDB
+    traj_res = client.get("/api/v1/observatory/trajectory/child_timeline_01")
+    assert traj_res.status_code == 200
+    assert len(traj_res.json()["states"]) > 0
+
+    # Verify TIMELINE_BRANCHED event is logged in DuckDB
+    ev_res = client.get("/api/v1/observatory/events/child_timeline_01")
+    assert ev_res.status_code == 200
+    assert any(e["type"] == "TIMELINE_BRANCHED" for e in ev_res.json()["events"])
+
+
+def test_multiverse_run_family_endpoint(client):
+    """Verify POST /api/v1/multiverse/run-family executes parallel worlds and detects invariants."""
+    # Test canonical schema matching dashboard request
+    payload = {
+        "family_type": "family_a_initial_conditions",
+        "base_config": {
+            "world_id": "test_fam_a",
+            "seed": 42,
+            "num_particles": 4,
+            "dt": 0.02,
+        },
+        "num_worlds": 4,
+        "steps_per_world": 15,
+    }
+    response = client.post("/api/v1/multiverse/run-family", json=payload)
+    assert response.status_code == 200
+    data = response.json()
+    assert data["family_type"] == "family_a_initial_conditions"
+    assert data["total_worlds"] == 4
+    assert "invariants" in data
+
 
 def test_cosmology_3d_trajectory_endpoint(client):
     """Verify genuine 3D Symplectic N-Body simulation returns 3D body coordinates and energy metrics."""
@@ -77,6 +109,13 @@ def test_cosmology_3d_trajectory_endpoint(client):
     assert len(body0["velocity"]) == 3  # (vx, vy, vz) 3D velocity
     assert "total_energy" in frame0
     assert data["energy_drift_pct"] >= 0.0
+
+    # Verify 3D trajectory was persisted to DuckDB and can be queried
+    stored_res = client.get(f"/api/v1/cosmology/trajectory/{data['world_id']}")
+    assert stored_res.status_code == 200
+    stored_data = stored_res.json()
+    assert stored_data["count"] == 25
+    assert len(stored_data["trajectory"][0]["bodies"]) == 4
 
 
 def test_civilization_simulate_endpoint(client):

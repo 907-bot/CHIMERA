@@ -49,7 +49,7 @@ class ObservatoryStorageEngine:
 
 
         self.conn.execute("""
-            CREATE INDEX IF NOT EXISTS idx_snapshots_world_step 
+            CREATE INDEX IF NOT EXISTS idx_snapshots_world_step
             ON particle_snapshots (world_id, step);
         """)
 
@@ -66,8 +66,35 @@ class ObservatoryStorageEngine:
         """)
 
         self.conn.execute("""
-            CREATE INDEX IF NOT EXISTS idx_events_world_step 
+            CREATE INDEX IF NOT EXISTS idx_events_world_step
             ON sim_events (world_id, step);
+        """)
+
+        self.conn.execute("""
+            CREATE TABLE IF NOT EXISTS cosmology_3d_snapshots (
+                world_id VARCHAR,
+                step INTEGER,
+                time DOUBLE,
+                dt DOUBLE,
+                body_id VARCHAR,
+                body_name VARCHAR,
+                mass DOUBLE,
+                radius DOUBLE,
+                pos_x DOUBLE,
+                pos_y DOUBLE,
+                pos_z DOUBLE,
+                vel_x DOUBLE,
+                vel_y DOUBLE,
+                vel_z DOUBLE,
+                kinetic_energy DOUBLE,
+                potential_energy DOUBLE,
+                total_energy DOUBLE
+            );
+        """)
+
+        self.conn.execute("""
+            CREATE INDEX IF NOT EXISTS idx_cosmo_world_step
+            ON cosmology_3d_snapshots (world_id, step);
         """)
 
     def store_world_state(self, state: WorldState):
@@ -91,7 +118,7 @@ class ObservatoryStorageEngine:
                 p.force.x,
                 p.force.y,
             ))
-        
+
         if HAS_DUCKDB:
             df = pd.DataFrame(rows, columns=[
                 "world_id", "step", "time", "dt", "seed", "config_hash",
@@ -269,6 +296,84 @@ class ObservatoryStorageEngine:
             events.append(ev)
         return events
 
+
+    def store_cosmology_trajectory(self, world_id: str, dt: float, trajectory: List[Dict[str, Any]]):
+        """Batch store a 3D cosmological N-body trajectory into DuckDB/SQLite."""
+        if not trajectory:
+            return
+        self.conn.execute("DELETE FROM cosmology_3d_snapshots WHERE world_id = ?", (world_id,))
+        rows = []
+        for frame in trajectory:
+            step = frame["step"]
+            time_val = frame["time"]
+            ke = frame.get("kinetic_energy", 0.0)
+            pe = frame.get("potential_energy", 0.0)
+            te = frame.get("total_energy", 0.0)
+            for b in frame["bodies"]:
+                pos = b["position"]
+                vel = b["velocity"]
+                rows.append((
+                    world_id, step, time_val, dt,
+                    b["id"], b["name"], b["mass"], b.get("radius", 1.0),
+                    pos[0], pos[1], pos[2],
+                    vel[0], vel[1], vel[2],
+                    ke, pe, te
+                ))
+
+        if HAS_DUCKDB:
+            df = pd.DataFrame(rows, columns=[
+                "world_id", "step", "time", "dt", "body_id", "body_name", "mass", "radius",
+                "pos_x", "pos_y", "pos_z", "vel_x", "vel_y", "vel_z",
+                "kinetic_energy", "potential_energy", "total_energy"
+            ])
+            self.conn.register("df_cosmo_temp", df)
+            self.conn.execute("INSERT INTO cosmology_3d_snapshots SELECT * FROM df_cosmo_temp")
+            self.conn.unregister("df_cosmo_temp")
+        else:
+            self.conn.executemany("INSERT INTO cosmology_3d_snapshots VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", rows)
+            self.conn.commit()
+
+    def query_cosmology_trajectory(
+        self,
+        world_id: str,
+        start_step: int = 0,
+        end_step: Optional[int] = None
+    ) -> List[Dict[str, Any]]:
+        """Query 3D cosmological trajectory frames from DuckDB/SQLite."""
+        query = """
+            SELECT step, time, dt, body_id, body_name, mass, radius,
+                   pos_x, pos_y, pos_z, vel_x, vel_y, vel_z,
+                   kinetic_energy, potential_energy, total_energy
+            FROM cosmology_3d_snapshots
+            WHERE world_id = ? AND step >= ?
+        """
+        params = [world_id, start_step]
+        if end_step is not None:
+            query += " AND step <= ?"
+            params.append(end_step)
+        query += " ORDER BY step ASC, body_id ASC"
+
+        rows = self.conn.execute(query, params).fetchall()
+        from collections import defaultdict
+        frames_dict = defaultdict(lambda: {"bodies": [], "step": 0, "time": 0.0, "dt": 0.0, "kinetic_energy": 0.0, "potential_energy": 0.0, "total_energy": 0.0})
+        for r in rows:
+            step = int(r[0])
+            frames_dict[step]["step"] = step
+            frames_dict[step]["time"] = float(r[1])
+            frames_dict[step]["dt"] = float(r[2])
+            frames_dict[step]["bodies"].append({
+                "id": str(r[3]),
+                "name": str(r[4]),
+                "mass": float(r[5]),
+                "radius": float(r[6]),
+                "position": [float(r[7]), float(r[8]), float(r[9])],
+                "velocity": [float(r[10]), float(r[11]), float(r[12])],
+            })
+            frames_dict[step]["kinetic_energy"] = float(r[13])
+            frames_dict[step]["potential_energy"] = float(r[14])
+            frames_dict[step]["total_energy"] = float(r[15])
+
+        return [frames_dict[s] for s in sorted(frames_dict.keys())]
 
     def count_recorded_steps(self, world_id: str) -> int:
         """Count unique steps recorded for a world."""
