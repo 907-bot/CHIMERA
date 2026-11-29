@@ -1,8 +1,13 @@
-"""Columnar Trajectory & Event Telemetry Storage Engine using DuckDB"""
-
 from typing import List, Dict, Any, Optional
 import json
-import duckdb
+import sqlite3
+try:
+    import duckdb
+    HAS_DUCKDB = True
+except ImportError:
+    duckdb = None
+    HAS_DUCKDB = False
+
 import pandas as pd
 import numpy as np
 from packages.core.models import WorldState, Particle, Vector2D, Boundary
@@ -10,34 +15,38 @@ from packages.observatory.events import SimEvent, EventType
 
 
 class ObservatoryStorageEngine:
-    """High-Performance DuckDB Columnar Telemetry and Trajectory Store."""
+    """High-Performance DuckDB Columnar Telemetry and Trajectory Store (with SQLite fallback)."""
 
     def __init__(self, db_path: str = ":memory:"):
         self.db_path = db_path
-        self.conn = duckdb.connect(database=self.db_path)
+        if HAS_DUCKDB:
+            self.conn = duckdb.connect(database=self.db_path)
+        else:
+            self.conn = sqlite3.connect(":memory:" if db_path == ":memory:" else db_path, check_same_thread=False)
         self._init_schema()
 
     def _init_schema(self):
-        """Initialize DuckDB tables for particle state frames and event streams."""
+        """Initialize tables for particle state frames and event streams."""
         self.conn.execute("""
             CREATE TABLE IF NOT EXISTS particle_snapshots (
-                world_id VARCHAR,
+                world_id TEXT,
                 step INTEGER,
-                time DOUBLE,
-                dt DOUBLE,
+                time REAL,
+                dt REAL,
                 seed INTEGER,
-                config_hash VARCHAR,
+                config_hash TEXT,
                 particle_id INTEGER,
-                mass DOUBLE,
-                radius DOUBLE,
-                pos_x DOUBLE,
-                pos_y DOUBLE,
-                vel_x DOUBLE,
-                vel_y DOUBLE,
-                force_x DOUBLE,
-                force_y DOUBLE
+                mass REAL,
+                radius REAL,
+                pos_x REAL,
+                pos_y REAL,
+                vel_x REAL,
+                vel_y REAL,
+                force_x REAL,
+                force_y REAL
             );
         """)
+
 
         self.conn.execute("""
             CREATE INDEX IF NOT EXISTS idx_snapshots_world_step 
@@ -62,65 +71,80 @@ class ObservatoryStorageEngine:
         """)
 
     def store_world_state(self, state: WorldState):
-        """Store a single WorldState snapshot into DuckDB columnar table."""
+        """Store a single WorldState snapshot into DuckDB/SQLite columnar table."""
         rows = []
         for p in state.particles:
-            rows.append({
-                "world_id": state.world_id,
-                "step": state.step,
-                "time": state.time,
-                "dt": state.dt,
-                "seed": state.seed,
-                "config_hash": state.config_hash,
-                "particle_id": p.id,
-                "mass": p.mass,
-                "radius": p.radius,
-                "pos_x": p.position.x,
-                "pos_y": p.position.y,
-                "vel_x": p.velocity.x,
-                "vel_y": p.velocity.y,
-                "force_x": p.force.x,
-                "force_y": p.force.y,
-            })
+            rows.append((
+                state.world_id,
+                state.step,
+                state.time,
+                state.dt,
+                state.seed,
+                state.config_hash,
+                p.id,
+                p.mass,
+                p.radius,
+                p.position.x,
+                p.position.y,
+                p.velocity.x,
+                p.velocity.y,
+                p.force.x,
+                p.force.y,
+            ))
         
-        df = pd.DataFrame(rows)
-        self.conn.register("df_snapshot_temp", df)
-        self.conn.execute("INSERT INTO particle_snapshots SELECT * FROM df_snapshot_temp")
-        self.conn.unregister("df_snapshot_temp")
+        if HAS_DUCKDB:
+            df = pd.DataFrame(rows, columns=[
+                "world_id", "step", "time", "dt", "seed", "config_hash",
+                "particle_id", "mass", "radius", "pos_x", "pos_y", "vel_x", "vel_y", "force_x", "force_y"
+            ])
+            self.conn.register("df_snapshot_temp", df)
+            self.conn.execute("INSERT INTO particle_snapshots SELECT * FROM df_snapshot_temp")
+            self.conn.unregister("df_snapshot_temp")
+        else:
+            self.conn.executemany("INSERT INTO particle_snapshots VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", rows)
+            self.conn.commit()
 
     def store_trajectory(self, history: List[WorldState]):
-        """Batch store a trajectory sequence of WorldState snapshots into DuckDB."""
+        """Batch store a trajectory sequence of WorldState snapshots into DuckDB/SQLite."""
         rows = []
         for state in history:
             for p in state.particles:
-                rows.append({
-                    "world_id": state.world_id,
-                    "step": state.step,
-                    "time": state.time,
-                    "dt": state.dt,
-                    "seed": state.seed,
-                    "config_hash": state.config_hash,
-                    "particle_id": p.id,
-                    "mass": p.mass,
-                    "radius": p.radius,
-                    "pos_x": p.position.x,
-                    "pos_y": p.position.y,
-                    "vel_x": p.velocity.x,
-                    "vel_y": p.velocity.y,
-                    "force_x": p.force.x,
-                    "force_y": p.force.y,
-                })
+                rows.append((
+                    state.world_id,
+                    state.step,
+                    state.time,
+                    state.dt,
+                    state.seed,
+                    state.config_hash,
+                    p.id,
+                    p.mass,
+                    p.radius,
+                    p.position.x,
+                    p.position.y,
+                    p.velocity.x,
+                    p.velocity.y,
+                    p.force.x,
+                    p.force.y,
+                ))
 
         if not rows:
             return
 
-        df = pd.DataFrame(rows)
-        self.conn.register("df_trajectory_temp", df)
-        self.conn.execute("INSERT INTO particle_snapshots SELECT * FROM df_trajectory_temp")
-        self.conn.unregister("df_trajectory_temp")
+        if HAS_DUCKDB:
+            df = pd.DataFrame(rows, columns=[
+                "world_id", "step", "time", "dt", "seed", "config_hash",
+                "particle_id", "mass", "radius", "pos_x", "pos_y", "vel_x", "vel_y", "force_x", "force_y"
+            ])
+            self.conn.register("df_trajectory_temp", df)
+            self.conn.execute("INSERT INTO particle_snapshots SELECT * FROM df_trajectory_temp")
+            self.conn.unregister("df_trajectory_temp")
+        else:
+            self.conn.executemany("INSERT INTO particle_snapshots VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", rows)
+            self.conn.commit()
+
 
     def store_event(self, event: SimEvent):
-        """Store a simulation event into DuckDB event stream table."""
+        """Store a simulation event into DuckDB/SQLite event stream table."""
         self.conn.execute(
             """
             INSERT INTO sim_events VALUES (?, ?, ?, ?, ?, ?, ?)
@@ -135,6 +159,8 @@ class ObservatoryStorageEngine:
                 event.timestamp,
             ),
         )
+        if not HAS_DUCKDB:
+            self.conn.commit()
 
     def query_trajectory_slice(
         self,
@@ -224,20 +250,21 @@ class ObservatoryStorageEngine:
 
         query += " ORDER BY step ASC"
 
-        df = self.conn.execute(query, params).fetchdf()
+        rows = self.conn.execute(query, params).fetchall()
         events = []
-        for _, row in df.iterrows():
+        for row in rows:
             ev = SimEvent(
-                event_id=str(row["event_id"]),
-                world_id=str(row["world_id"]),
-                step=int(row["step"]),
-                time=float(row["time"]),
-                event_type=EventType(row["event_type"]),
-                payload=json.loads(row["payload_json"]),
-                timestamp=float(row["timestamp"]),
+                event_id=str(row[0]),
+                world_id=str(row[1]),
+                step=int(row[2]),
+                time=float(row[3]),
+                event_type=EventType(row[4]),
+                payload=json.loads(row[5]),
+                timestamp=float(row[6]),
             )
             events.append(ev)
         return events
+
 
     def count_recorded_steps(self, world_id: str) -> int:
         """Count unique steps recorded for a world."""

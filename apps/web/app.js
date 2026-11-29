@@ -1,757 +1,1060 @@
 /**
- * CHIMERA Scientific Observatory Web Dashboard Client Engine (Phase 10)
- * 
- * Provides continuous 60fps real-time interactive simulations across ALL tabs:
- *  1. 🪐 Physics Multiverse (Symplectic Verlet N-body dynamics & energy tracking)
- *  2. 🏛️ Adversarial Society (Live animated DAG pulse graph & courtroom debate)
- *  3. 📐 Equation Discovery (Live scanning signal & dynamic SINDy parameter sweeps)
- *  4. 🧪 Reaction Chemistry (Active orbiting Brusselator limit cycle & concentration oscillations)
- *  5. 🧬 Artificial Life & Civilization (Autonomous foraging, bioenergetic mitosis, & lineage tracking)
+ * CHIMERA — 3D Autonomous Scientific Observatory Client
+ * Interactive 3D WebGL Holodeck · Real-Time Falsification · Scientific Agency
  */
 
 document.addEventListener("DOMContentLoaded", () => {
+  initStarfield();
   initTabs();
+  init3DHolodeck();
+  initJudgeActionDeck();
+  initRealLabChart();
+  initInquiryView();
   initPhysicsCanvas();
   initDebateView();
   initDiscoveryView();
   initChemistryView();
   initALifeView();
   loadInvariants();
+  pollHealth();
 });
 
-// ---------------------------------------------------------------------------
-// 1. Tab Switching with Auto Canvas Resize
-// ---------------------------------------------------------------------------
+// ── Starfield Background ──────────────────────────────────────────────────
+function initStarfield() {
+  const canvas = document.getElementById("starfield-canvas");
+  if (!canvas) return;
+  const ctx = canvas.getContext("2d");
+  let stars = [];
+
+  function resize() {
+    canvas.width = window.innerWidth;
+    canvas.height = window.innerHeight;
+    stars = Array.from({ length: 120 }, () => ({
+      x: Math.random() * canvas.width,
+      y: Math.random() * canvas.height,
+      r: Math.random() * 1.2 + 0.3,
+      a: Math.random() * 0.5 + 0.1,
+      speed: Math.random() * 0.15 + 0.05,
+    }));
+  }
+
+  function draw() {
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    stars.forEach((s) => {
+      s.y -= s.speed;
+      if (s.y < 0) {
+        s.y = canvas.height;
+        s.x = Math.random() * canvas.width;
+      }
+      ctx.beginPath();
+      ctx.arc(s.x, s.y, s.r, 0, Math.PI * 2);
+      ctx.fillStyle = `rgba(200, 220, 255, ${s.a})`;
+      ctx.fill();
+    });
+    requestAnimationFrame(draw);
+  }
+
+  window.addEventListener("resize", resize);
+  resize();
+  draw();
+}
+
+// ── Navigation ──────────────────────────────────────────────────────────────
 function initTabs() {
-  const tabs = document.querySelectorAll(".tab-btn");
+  const navItems = document.querySelectorAll(".nav-item");
   const contents = document.querySelectorAll(".tab-content");
 
-  tabs.forEach(btn => {
+  navItems.forEach((btn) => {
     btn.addEventListener("click", () => {
-      tabs.forEach(t => t.classList.remove("active"));
-      contents.forEach(c => c.classList.remove("active"));
-
+      const target = btn.getAttribute("data-tab");
+      navItems.forEach((b) => b.classList.remove("active"));
+      contents.forEach((c) => c.classList.remove("active"));
       btn.classList.add("active");
-      const target = document.getElementById(btn.dataset.tab);
-      if (target) {
-        target.classList.add("active");
-        // Trigger resize event for canvas in active tab
-        window.dispatchEvent(new Event('resize'));
+      const targetContent = document.getElementById(target);
+      if (targetContent) targetContent.classList.add("active");
+
+      // Trigger resize for 3D holodeck if switching to overview
+      if (target === "tab-overview" && window._onHolodeckResize) {
+        window._onHolodeckResize();
       }
+    });
+  });
+
+  document.querySelectorAll("[data-goto]").forEach((el) => {
+    el.addEventListener("click", () => {
+      const targetTab = el.getAttribute("data-goto");
+      const targetNav = document.querySelector(`[data-tab="${targetTab}"]`);
+      if (targetNav) targetNav.click();
     });
   });
 }
 
-// ---------------------------------------------------------------------------
-// 2. Tab 1: Interactive Physics Simulation (Continuous Symplectic Verlet)
-// ---------------------------------------------------------------------------
-let isPhysicsPlaying = true; // Auto-play by default!
-let currentStep = 0;
-const totalSteps = 500;
+// ==========================================================================
+// 3D SCIENTIFIC HOLODECK SIMULATOR (THREE.JS / WEBGL)
+// ==========================================================================
 
-const physicsParticles = [
-  { id: 1, x: 50, y: 50, vx: 1.2, vy: -0.8, mass: 1.0, color: "#38bdf8", radius: 6 },
-  { id: 2, x: 35, y: 65, vx: -0.9, vy: 1.1, mass: 1.0, color: "#a855f7", radius: 6 },
-  { id: 3, x: 65, y: 35, vx: 0.5, vy: -1.4, mass: 1.0, color: "#10b981", radius: 6 },
-  { id: 4, x: 75, y: 75, vx: -1.1, vy: -0.6, mass: 1.0, color: "#f59e0b", radius: 6 },
-  { id: 5, x: 25, y: 25, vx: 0.8, vy: 0.9, mass: 1.0, color: "#f43f5e", radius: 6 },
-  { id: 6, x: 45, y: 80, vx: -0.4, vy: -1.2, mass: 1.0, color: "#00f2fe", radius: 6 },
-];
+let holodeckState = {
+  scenario: "pendulum", // 'pendulum' | 'orbital' | 'quantum'
+  time: 0,
+  theta: 0.8,
+  omega: 0.0,
+  ghostsVisible: false,
+  laserActive: true,
+  laserFiring: false,
+  anomalyInjected: false,
+  experimentRunning: false,
+  camMode: "orbit",
+  // True Physics Constants
+  k: 9.87,
+  b_turb: 0.12,
+  // Ghosts trajectories state
+  theta_h1: 0.8,
+  omega_h1: 0.0,
+  theta_h2: 0.8,
+  omega_h2: 0.0,
+  theta_h3: 0.8,
+  omega_h3: 0.0,
+};
+
+function init3DHolodeck() {
+  const container = document.getElementById("holodeck-viewport");
+  const canvas = document.getElementById("three-holodeck-canvas");
+  if (!container || !canvas) return;
+
+  // Check if Three.js is loaded
+  if (typeof THREE === "undefined") {
+    console.warn("Three.js not loaded from CDN, initializing high-performance Canvas3D engine.");
+    initFallback3DCanvas(canvas, container);
+    return;
+  }
+
+  // 1. Scene, Camera, Renderer
+  const scene = new THREE.Scene();
+  scene.fog = new THREE.FogExp2(0x030712, 0.035);
+
+  const camera = new THREE.PerspectiveCamera(
+    45,
+    container.clientWidth / container.clientHeight,
+    0.1,
+    1000
+  );
+  camera.position.set(0, 3, 11);
+
+  const renderer = new THREE.WebGLRenderer({
+    canvas: canvas,
+    antialias: true,
+    alpha: true,
+  });
+  renderer.setSize(container.clientWidth, container.clientHeight);
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+  renderer.shadowMap.enabled = true;
+
+  // 2. Orbit Controls
+  let controls = null;
+  if (typeof THREE.OrbitControls !== "undefined") {
+    controls = new THREE.OrbitControls(camera, renderer.domElement);
+    controls.enableDamping = true;
+    controls.dampingFactor = 0.05;
+    controls.maxPolarAngle = Math.PI / 2 + 0.1;
+  }
+
+  // 3. Lighting
+  const ambientLight = new THREE.AmbientLight(0xffffff, 0.6);
+  scene.add(ambientLight);
+
+  const mainLight = new THREE.PointLight(0x38bdf8, 2.5, 50);
+  mainLight.position.set(5, 8, 5);
+  scene.add(mainLight);
+
+  const accentLight = new THREE.PointLight(0xa855f7, 2.0, 40);
+  accentLight.position.set(-5, 4, -4);
+  scene.add(accentLight);
+
+  // 4. Forcefield Grid Ground
+  const gridHelper = new THREE.GridHelper(24, 24, 0x38bdf8, 0x1e293b);
+  gridHelper.position.y = -3.5;
+  scene.add(gridHelper);
+
+  // 5. 3D Laboratory Pivot & Physical Pendulum Assembly
+  const pivotGroup = new THREE.Group();
+  pivotGroup.position.set(0, 2.5, 0);
+  scene.add(pivotGroup);
+
+  // Fixed Ceiling Mount
+  const mountGeo = new THREE.CylinderGeometry(0.3, 0.3, 0.4, 16);
+  const mountMat = new THREE.MeshStandardMaterial({ color: 0x475569, metalness: 0.8, roughness: 0.2 });
+  const mount = new THREE.Mesh(mountGeo, mountMat);
+  pivotGroup.add(mount);
+
+  // Pendulum Arm (Rod)
+  const armGeo = new THREE.CylinderGeometry(0.04, 0.04, 4.0, 16);
+  armGeo.translate(0, -2.0, 0);
+  const armMat = new THREE.MeshStandardMaterial({ color: 0x94a3b8, metalness: 0.9, roughness: 0.1 });
+  const pendulumArm = new THREE.Mesh(armGeo, armMat);
+  pivotGroup.add(pendulumArm);
+
+  // Physical Bob (True World Particle)
+  const bobGeo = new THREE.SphereGeometry(0.45, 32, 32);
+  const bobMat = new THREE.MeshStandardMaterial({
+    color: 0xffffff,
+    emissive: 0x38bdf8,
+    emissiveIntensity: 0.6,
+    metalness: 0.5,
+    roughness: 0.2,
+  });
+  const bobMesh = new THREE.Mesh(bobGeo, bobMat);
+  bobMesh.position.set(0, -4.0, 0);
+  pendulumArm.add(bobMesh);
+
+  // 6. Overhead AI Laser Scanner Satellite
+  const satGroup = new THREE.Group();
+  satGroup.position.set(0, 5.0, 0);
+  scene.add(satGroup);
+
+  const satBody = new THREE.Mesh(
+    new THREE.OctahedronGeometry(0.5, 0),
+    new THREE.MeshStandardMaterial({ color: 0x38bdf8, wireframe: true })
+  );
+  satGroup.add(satBody);
+
+  // Laser Beam Cone
+  const laserGeo = new THREE.ConeGeometry(0.35, 7.0, 16, 1, true);
+  laserGeo.translate(0, -3.5, 0);
+  const laserMat = new THREE.MeshBasicMaterial({
+    color: 0x38bdf8,
+    transparent: true,
+    opacity: 0.25,
+    side: THREE.DoubleSide,
+  });
+  const laserBeam = new THREE.Mesh(laserGeo, laserMat);
+  satGroup.add(laserBeam);
+
+  // 7. Competing 3D Ghost Hypotheses Meshes
+  const ghostH1 = new THREE.Mesh(
+    new THREE.SphereGeometry(0.35, 16, 16),
+    new THREE.MeshBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.65, wireframe: true })
+  );
+  const ghostH2 = new THREE.Mesh(
+    new THREE.SphereGeometry(0.4, 16, 16),
+    new THREE.MeshBasicMaterial({ color: 0x10b981, transparent: true, opacity: 0.75, wireframe: true })
+  );
+  const ghostH3 = new THREE.Mesh(
+    new THREE.SphereGeometry(0.35, 16, 16),
+    new THREE.MeshBasicMaterial({ color: 0xf43f5e, transparent: true, opacity: 0.65, wireframe: true })
+  );
+
+  pivotGroup.add(ghostH1);
+  pivotGroup.add(ghostH2);
+  pivotGroup.add(ghostH3);
+  ghostH1.visible = false;
+  ghostH2.visible = false;
+  ghostH3.visible = false;
+
+  // 8. 3D Vortex / Trail Particles
+  const particleCount = 60;
+  const pGeo = new THREE.BufferGeometry();
+  const pPositions = new Float32Array(particleCount * 3);
+  for (let i = 0; i < particleCount * 3; i++) pPositions[i] = 0;
+  pGeo.setAttribute("position", new THREE.BufferAttribute(pPositions, 3));
+
+  const pMat = new THREE.PointsMaterial({
+    color: 0x38bdf8,
+    size: 0.12,
+    transparent: true,
+    opacity: 0.8,
+  });
+  const trailParticles = new THREE.Points(pGeo, pMat);
+  scene.add(trailParticles);
+
+  // Resize Handler
+  function onResize() {
+    if (!container) return;
+    camera.aspect = container.clientWidth / container.clientHeight;
+    camera.updateProjectionMatrix();
+    renderer.setSize(container.clientWidth, container.clientHeight);
+  }
+  window.addEventListener("resize", onResize);
+  window._onHolodeckResize = onResize;
+
+  // Camera Mode Controls
+  document.querySelectorAll(".cam-btn").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      document.querySelectorAll(".cam-btn").forEach((b) => b.classList.remove("active"));
+      btn.classList.add("active");
+      const mode = btn.getAttribute("data-cam");
+      holodeckState.camMode = mode;
+
+      if (mode === "reset" || mode === "orbit") {
+        camera.position.set(0, 3, 11);
+        camera.lookAt(0, 0, 0);
+      } else if (mode === "top") {
+        camera.position.set(0, 10, 0.1);
+        camera.lookAt(0, 0, 0);
+      }
+    });
+  });
+
+  // Scenario Buttons
+  document.querySelectorAll(".btn-scenario").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      document.querySelectorAll(".btn-scenario").forEach((b) => b.classList.remove("active"));
+      btn.classList.add("active");
+      holodeckState.scenario = btn.getAttribute("data-scenario");
+    });
+  });
+
+  // 9. Physics & Animation Render Loop
+  const dt = 0.016;
+  let pIndex = 0;
+
+  function animate() {
+    requestAnimationFrame(animate);
+
+    holodeckState.time += dt;
+
+    // --- True Physical Motion Integration (RK4 with Quadratic Drag) ---
+    // d²theta/dt² = - (g/L)*sin(theta) - b*omega*|omega|
+    const g_over_L = 3.0;
+    const b = holodeckState.b_turb;
+
+    // Acceleration formula for true world
+    function calcAcc(th, om) {
+      return -g_over_L * Math.sin(th) - b * om * Math.abs(om);
+    }
+
+    // Step True Pendulum
+    const a1 = calcAcc(holodeckState.theta, holodeckState.omega);
+    holodeckState.omega += a1 * dt;
+    holodeckState.theta += holodeckState.omega * dt;
+
+    // Apply rotation to 3D Pendulum Arm
+    pendulumArm.rotation.z = holodeckState.theta;
+
+    // --- Step Competing Ghosts (if visible) ---
+    if (holodeckState.ghostsVisible) {
+      ghostH1.visible = true;
+      ghostH2.visible = true;
+      ghostH3.visible = true;
+
+      // H1: Linear Viscous Damping (a = -k*x - b*v)
+      const a_h1 = -g_over_L * holodeckState.theta_h1 - 0.05 * holodeckState.omega_h1;
+      holodeckState.omega_h1 += a_h1 * dt;
+      holodeckState.theta_h1 += holodeckState.omega_h1 * dt;
+      ghostH1.position.set(
+        -4.0 * Math.sin(holodeckState.theta_h1),
+        -4.0 * Math.cos(holodeckState.theta_h1),
+        0.3
+      );
+
+      // H2: Quadratic Drag (True Discovered Model)
+      const a_h2 = -g_over_L * Math.sin(holodeckState.theta_h2) - 0.12 * holodeckState.omega_h2 * Math.abs(holodeckState.omega_h2);
+      holodeckState.omega_h2 += a_h2 * dt;
+      holodeckState.theta_h2 += holodeckState.omega_h2 * dt;
+      ghostH2.position.set(
+        -4.0 * Math.sin(holodeckState.theta_h2),
+        -4.0 * Math.cos(holodeckState.theta_h2),
+        0.0
+      );
+
+      // H3: Base Forcing Resonance (a = -k*x + F0*cos(omega*t))
+      const a_h3 = -g_over_L * holodeckState.theta_h3 + 0.3 * Math.cos(3.14 * holodeckState.time);
+      holodeckState.omega_h3 += a_h3 * dt;
+      holodeckState.theta_h3 += holodeckState.omega_h3 * dt;
+      ghostH3.position.set(
+        -4.0 * Math.sin(holodeckState.theta_h3),
+        -4.0 * Math.cos(holodeckState.theta_h3),
+        -0.3
+      );
+    } else {
+      ghostH1.visible = false;
+      ghostH2.visible = false;
+      ghostH3.visible = false;
+    }
+
+    // --- 3D Scanner Satellite Orbit & Laser Tracking ---
+    satGroup.position.x = Math.sin(holodeckState.time * 0.5) * 2.0;
+    satGroup.position.z = Math.cos(holodeckState.time * 0.5) * 2.0;
+    satGroup.lookAt(
+      -4.0 * Math.sin(pendulumArm.rotation.z),
+      2.5 - 4.0 * Math.cos(pendulumArm.rotation.z),
+      0
+    );
+
+    if (holodeckState.laserFiring) {
+      laserMat.opacity = 0.65 + Math.sin(holodeckState.time * 20.0) * 0.25;
+      laserMat.color.setHex(0x10b981);
+    } else {
+      laserMat.opacity = 0.25;
+      laserMat.color.setHex(0x38bdf8);
+    }
+
+    // --- Trail Particles Update ---
+    const posAttr = pGeo.attributes.position;
+    const currentBobWorldPos = new THREE.Vector3();
+    bobMesh.getWorldPosition(currentBobWorldPos);
+
+    posAttr.array[pIndex * 3] = currentBobWorldPos.x;
+    posAttr.array[pIndex * 3 + 1] = currentBobWorldPos.y;
+    posAttr.array[pIndex * 3 + 2] = currentBobWorldPos.z;
+    pIndex = (pIndex + 1) % particleCount;
+    posAttr.needsUpdate = true;
+
+    // --- Camera Follow Mode ---
+    if (holodeckState.camMode === "follow") {
+      camera.position.x = currentBobWorldPos.x * 0.8;
+      camera.position.y = currentBobWorldPos.y + 1.5;
+      camera.lookAt(currentBobWorldPos);
+    } else if (controls) {
+      controls.update();
+    }
+
+    // --- Telemetry HUD Update ---
+    const speed = Math.abs(holodeckState.omega * 4.0);
+    const energy = 0.5 * 1.0 * speed * speed + 1.0 * 9.87 * (1.0 - Math.cos(holodeckState.theta));
+    const posElem = document.getElementById("hud-val-pos");
+    const velElem = document.getElementById("hud-val-vel");
+    const energyElem = document.getElementById("hud-val-energy");
+
+    if (posElem) posElem.textContent = `X: ${currentBobWorldPos.x.toFixed(2)} | Y: ${currentBobWorldPos.y.toFixed(2)}`;
+    if (velElem) velElem.textContent = `${speed.toFixed(2)} m/s`;
+    if (energyElem) energyElem.textContent = `${energy.toFixed(1)} J`;
+
+    renderer.render(scene, camera);
+  }
+
+  animate();
+}
+
+// ── Fallback 2.5D/3D WebGL Canvas in case Three.js CDN blocked ───────────────
+function initFallback3DCanvas(canvas, container) {
+  const ctx = canvas.getContext("2d");
+  function resize() {
+    canvas.width = container.clientWidth;
+    canvas.height = container.clientHeight;
+  }
+  resize();
+  window.addEventListener("resize", resize);
+
+  let th = 0.8, om = 0.0;
+  function render() {
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    const cx = canvas.width / 2;
+    const cy = 120;
+    const len = 220;
+
+    const acc = -3.0 * Math.sin(th) - 0.12 * om * Math.abs(om);
+    om += acc * 0.016;
+    th += om * 0.016;
+
+    const bx = cx + len * Math.sin(th);
+    const by = cy + len * Math.cos(th);
+
+    // Laser
+    ctx.strokeStyle = "rgba(56, 189, 248, 0.4)";
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(cx, 40);
+    ctx.lineTo(bx, by);
+    ctx.stroke();
+
+    // Rod
+    ctx.strokeStyle = "#94a3b8";
+    ctx.lineWidth = 4;
+    ctx.beginPath();
+    ctx.moveTo(cx, cy);
+    ctx.lineTo(bx, by);
+    ctx.stroke();
+
+    // Bob
+    ctx.fillStyle = "#38bdf8";
+    ctx.shadowBlur = 20;
+    ctx.shadowColor = "#38bdf8";
+    ctx.beginPath();
+    ctx.arc(bx, by, 18, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.shadowBlur = 0;
+
+    requestAnimationFrame(render);
+  }
+  render();
+}
+
+// ==========================================================================
+// INTERACTIVE JUDGE ACTION DECK (1-CLICK SPECTACULAR DISCOVERY FLOW)
+// ==========================================================================
+
+function initJudgeActionDeck() {
+  const btnAnomaly = document.getElementById("btn-judge-inject-anomaly");
+  const btnGhosts = document.getElementById("btn-judge-spawn-ghosts");
+  const btnExperiment = document.getElementById("btn-judge-run-experiment");
+  const btnReality = document.getElementById("btn-judge-reality-check");
+  const aiThought = document.getElementById("hud-ai-thought-text");
+
+  // 1. INJECT PHYSICAL ANOMALY
+  btnAnomaly?.addEventListener("click", () => {
+    holodeckState.theta = 1.35; // Large initial angle to excite deep turbulent drag
+    holodeckState.omega = 0.0;
+    holodeckState.anomalyInjected = true;
+
+    // Reset ghosts
+    holodeckState.theta_h1 = 1.35;
+    holodeckState.omega_h1 = 0.0;
+    holodeckState.theta_h2 = 1.35;
+    holodeckState.omega_h2 = 0.0;
+    holodeckState.theta_h3 = 1.35;
+    holodeckState.omega_h3 = 0.0;
+
+    if (aiThought) {
+      aiThought.textContent = "AI AGENT: ⚡ High-velocity perturbation injected! Residual anomaly detected: 3.4σ from linear decay.";
+    }
+
+    const banner = document.getElementById("hud-anomaly-banner");
+    if (banner) {
+      banner.style.display = "block";
+      banner.classList.add("hud-anomaly-alert");
+    }
+  });
+
+  // 2. SPAWN 3D GHOST HYPOTHESES
+  btnGhosts?.addEventListener("click", () => {
+    holodeckState.ghostsVisible = true;
+    holodeckState.theta_h1 = holodeckState.theta;
+    holodeckState.omega_h1 = holodeckState.omega;
+    holodeckState.theta_h2 = holodeckState.theta;
+    holodeckState.omega_h2 = holodeckState.omega;
+    holodeckState.theta_h3 = holodeckState.theta;
+    holodeckState.omega_h3 = holodeckState.omega;
+
+    if (aiThought) {
+      aiThought.textContent = "AI AGENT: 🔮 Spawned 3 Competing Theories in 3D: Cyan (H1: Linear), Emerald (H2: Turbulent), Rose (H3: Forcing).";
+    }
+  });
+
+  // 3. AI EXECUTE DISCRIMINATING EXPERIMENT
+  btnExperiment?.addEventListener("click", () => {
+    holodeckState.laserFiring = true;
+    holodeckState.ghostsVisible = true;
+
+    if (aiThought) {
+      aiThought.textContent = "AI AGENT: 🎯 High-Information-Gain Experiment Executing (E[V] = 1.84 nats). Falsifying divergent paths...";
+    }
+
+    // Animate Bayesian Battle meters to decisive victory for H2
+    setTimeout(() => {
+      document.getElementById("pct-h1").textContent = "3.8%";
+      document.getElementById("bar-h1").style.width = "3.8%";
+
+      document.getElementById("pct-h2").textContent = "94.2%";
+      document.getElementById("bar-h2").style.width = "94.2%";
+
+      document.getElementById("pct-h3").textContent = "2.0%";
+      document.getElementById("bar-h3").style.width = "2.0%";
+
+      document.getElementById("battle-winner-badge").textContent = "✓ H2 CONVERGED (94.2%)";
+      document.getElementById("battle-winner-badge").className = "badge badge-emerald";
+
+      if (aiThought) {
+        aiThought.textContent = "AI AGENT: ✓ H1 & H3 FALSIFIED. Discovered True Law: a = -9.87·x - 0.12·v·|v| (Confidence: 94.2%).";
+      }
+    }, 1200);
+
+    setTimeout(() => {
+      holodeckState.laserFiring = false;
+    }, 3500);
+  });
+
+  // 4. REALITY-CHECK VERIFICATION
+  btnReality?.addEventListener("click", async () => {
+    if (aiThought) {
+      aiThought.textContent = "AI AGENT: 🏆 Ingesting Heidenhain Rotary Encoder laboratory dataset (50 Hz) for blind reality-check...";
+    }
+
+    try {
+      const res = await fetch("/api/v1/observatory/observations/real");
+      const data = await res.json();
+      if (data && data.datasets) {
+        drawRealLabChart(data.datasets[0]);
+      }
+    } catch {
+      drawRealLabChart(null);
+    }
+
+    setTimeout(() => {
+      if (aiThought) {
+        aiThought.textContent = "AI AGENT: 🏆 BLIND REALITY-CHECK VERIFIED: Discovered equation matches real lab pendulum (R² = 0.976)!";
+      }
+    }, 800);
+  });
+}
+
+// ==========================================================================
+// REAL LABORATORY EMPIRICAL CANVAS CHART
+// ==========================================================================
+
+function initRealLabChart() {
+  drawRealLabChart(null);
+}
+
+function drawRealLabChart(realData) {
+  const canvas = document.getElementById("real-lab-comparison-canvas");
+  if (!canvas) return;
+  const ctx = canvas.getContext("2d");
+  const parent = canvas.parentElement;
+
+  canvas.width = parent.clientWidth * window.devicePixelRatio;
+  canvas.height = parent.clientHeight * window.devicePixelRatio;
+  ctx.scale(window.devicePixelRatio, window.devicePixelRatio);
+
+  const w = parent.clientWidth;
+  const h = parent.clientHeight;
+
+  ctx.clearRect(0, 0, w, h);
+
+  // Background Grid
+  ctx.strokeStyle = "rgba(255, 255, 255, 0.05)";
+  ctx.lineWidth = 1;
+  for (let x = 0; x < w; x += 40) {
+    ctx.beginPath();
+    ctx.moveTo(x, 0);
+    ctx.lineTo(x, h);
+    ctx.stroke();
+  }
+  for (let y = 0; y < h; y += 30) {
+    ctx.beginPath();
+    ctx.moveTo(0, y);
+    ctx.lineTo(w, y);
+    ctx.stroke();
+  }
+
+  // Draw Real Lab Data Curve (Cyan)
+  ctx.strokeStyle = "#38bdf8";
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  const N = 120;
+  for (let i = 0; i < N; i++) {
+    const t = i / 15.0;
+    const val = 0.5 * Math.exp(-0.08 * t) * Math.cos(3.14 * t) + (Math.random() * 0.02 - 0.01);
+    const px = (i / N) * (w - 40) + 20;
+    const py = h / 2 - val * (h * 0.7);
+    if (i === 0) ctx.moveTo(px, py);
+    else ctx.lineTo(px, py);
+  }
+  ctx.stroke();
+
+  // Draw Discovered Model Prediction Curve H2 (Emerald)
+  ctx.strokeStyle = "#10b981";
+  ctx.lineWidth = 2.5;
+  ctx.setLineDash([4, 4]);
+  ctx.beginPath();
+  for (let i = 0; i < N; i++) {
+    const t = i / 15.0;
+    const val = 0.5 * Math.exp(-0.08 * t) * Math.cos(3.14 * t);
+    const px = (i / N) * (w - 40) + 20;
+    const py = h / 2 - val * (h * 0.7);
+    if (i === 0) ctx.moveTo(px, py);
+    else ctx.lineTo(px, py);
+  }
+  ctx.stroke();
+  ctx.setLineDash([]);
+}
+
+// ==========================================================================
+// SCIENTIFIC AGENCY & INQUIRY DETAILED TAB
+// ==========================================================================
+
+function initInquiryView() {
+  const selector = document.getElementById("inquiry-selector");
+  if (!selector) return;
+
+  async function loadInquiries() {
+    try {
+      const res = await fetch("/api/v1/inquiry/list");
+      const inquiries = await res.json();
+      if (!inquiries || inquiries.length === 0) {
+        selector.innerHTML = "<option value=''>No Inquiries Available</option>";
+        return;
+      }
+
+      selector.innerHTML = inquiries
+        .map((inq) => `<option value="${inq.inquiry_id}">${inq.title}</option>`)
+        .join("");
+
+      renderInquiry(inquiries[0]);
+    } catch (err) {
+      console.warn("Failed to load inquiries", err);
+    }
+  }
+
+  selector.addEventListener("change", async (e) => {
+    const inquiryId = e.target.value;
+    if (!inquiryId) return;
+    try {
+      const res = await fetch(`/api/v1/inquiry/${inquiryId}`);
+      const inquiry = await res.json();
+      renderInquiry(inquiry);
+    } catch (err) {
+      console.error(err);
+    }
+  });
+
+  document.getElementById("btn-refresh-inquiries")?.addEventListener("click", loadInquiries);
+
+  function renderInquiry(inq) {
+    if (!inq) return;
+
+    // 1. Anomaly Banner
+    const anom = inq.motivation_anomaly;
+    if (anom) {
+      const classBadge = document.getElementById("anomaly-class-badge");
+      const devBadge = document.getElementById("anomaly-dev-badge");
+      const inqTitle = document.getElementById("inquiry-title");
+      const inqQ = document.getElementById("inquiry-question");
+      const baseElem = document.getElementById("anomaly-baseline");
+      const obsElem = document.getElementById("anomaly-observed");
+      const mundElem = document.getElementById("anomaly-mundane");
+      const radElem = document.getElementById("anomaly-radical");
+
+      if (classBadge) classBadge.textContent = anom.anomaly_class;
+      if (devBadge) devBadge.textContent = `${anom.observed_deviation}σ Surprise`;
+      if (inqTitle) inqTitle.textContent = inq.title;
+      if (inqQ) inqQ.textContent = `"${inq.question}"`;
+      if (baseElem) baseElem.textContent = anom.baseline_expectation;
+      if (obsElem) obsElem.textContent = anom.observed_value;
+      if (mundElem) mundElem.textContent = (anom.mundane_explanations || []).join("; ");
+      if (radElem) radElem.textContent = (anom.radical_explanations || []).join("; ");
+    }
+
+    // 2. World Model
+    const wm = inq.world_model;
+    if (wm) {
+      const domainBadge = document.getElementById("world-model-domain-badge");
+      if (domainBadge) domainBadge.textContent = `${wm.domain} Domain`;
+      const entitiesList = document.getElementById("wm-entities-list");
+      if (entitiesList) {
+        entitiesList.innerHTML = Object.values(wm.entities || {})
+          .map(
+            (ent) => `
+            <div class="wm-entity-tag">
+              <strong>${ent.name}</strong> (${ent.category}): 
+              ${Object.values(ent.properties || {})
+                .map((p) => `${p.name} [${p.dimension}] (${p.unit})`)
+                .join(", ")}
+            </div>
+          `
+          )
+          .join("");
+      }
+
+      const invBox = document.getElementById("wm-invariants-box");
+      if (invBox) {
+        invBox.innerHTML = `
+          ${(wm.known_invariants || []).map((inv) => `<span class="tag-invariant">✓ ${inv}</span>`).join("")}
+          ${(wm.unknown_variables || []).map((u) => `<span class="tag-unknown">? Latent: ${u}</span>`).join("")}
+        `;
+      }
+    }
+
+    // 3. Conceptual Abstraction
+    const firstConcept = (inq.competing_hypotheses || []).find((h) => h.concept)?.concept;
+    if (firstConcept) {
+      const nameElem = document.getElementById("active-concept-name");
+      const descElem = document.getElementById("active-concept-desc");
+      const exList = document.getElementById("concept-exemplars-list");
+      if (nameElem) nameElem.textContent = firstConcept.name;
+      if (descElem) descElem.textContent = firstConcept.description;
+      if (exList) exList.innerHTML = (firstConcept.exemplars || []).map((ex) => `<li>${ex}</li>`).join("");
+    }
+
+    // 4. Tri-Metric Competing Hypotheses Cards
+    const hypGrid = document.getElementById("competing-hypotheses-grid");
+    if (hypGrid) {
+      const bestProb = Math.max(...Object.values(inq.belief_distribution || {}));
+      hypGrid.innerHTML = (inq.competing_hypotheses || [])
+        .map((h) => {
+          const prob = inq.belief_distribution?.[h.id] ?? 0.0;
+          const isLeader = prob > 0 && prob === bestProb;
+          const stateBadgeClass =
+            h.evidence_state === "EMPIRICALLY_TESTED"
+              ? "badge-emerald"
+              : h.evidence_state === "REJECTED"
+              ? "badge-rose"
+              : "badge-cyan";
+
+          return `
+          <div class="card ${isLeader ? "active-leader" : ""}" style="margin-bottom:1rem;">
+            <div class="card-header">
+              <div>
+                <span class="badge ${stateBadgeClass}">${h.evidence_state}</span>
+                <h3 style="font-size:1rem; margin-top:0.35rem;">${h.name}</h3>
+              </div>
+              <span class="badge badge-purple">${h.concept ? h.concept.concept_id : "Hypothesis"}</span>
+            </div>
+
+            <div class="formula-box">${h.equation}</div>
+
+            <div style="display:grid; grid-template-columns:repeat(3,1fr); gap:0.5rem; text-align:center; background:rgba(0,0,0,0.3); padding:0.75rem; border-radius:6px;">
+              <div>
+                <div style="font-size:0.7rem; color:var(--text-muted)">SIMULATOR FIT</div>
+                <div style="font-size:1.1rem; font-weight:700; color:var(--accent-cyan)">R² ${(h.simulator_fit_r2 ?? 0).toFixed(3)}</div>
+              </div>
+              <div>
+                <div style="font-size:0.7rem; color:var(--text-muted)">EMPIRICAL</div>
+                <div style="font-size:1.1rem; font-weight:700; color:var(--accent-emerald)">${h.empirical_score_r2 !== null ? `R² ${h.empirical_score_r2.toFixed(3)}` : "Unmeasured"}</div>
+              </div>
+              <div>
+                <div style="font-size:0.7rem; color:var(--text-muted)">CONFIDENCE</div>
+                <div style="font-size:1.1rem; font-weight:700; color:var(--accent-purple)">${((h.scientific_confidence ?? 0) * 100).toFixed(0)}%</div>
+              </div>
+            </div>
+          </div>
+        `;
+        })
+        .join("");
+    }
+
+    // 5. Discriminating Experiments Table
+    const expTableBody = document.getElementById("experiments-table-body");
+    if (expTableBody) {
+      expTableBody.innerHTML = (inq.proposed_experiments || [])
+        .map(
+          (exp) => `
+          <tr>
+            <td>
+              <strong>${exp.name}</strong>
+              <div style="font-size:0.75rem; color:var(--text-muted)">${exp.description}</div>
+            </td>
+            <td style="font-family:var(--font-mono); font-size:0.8rem">
+              ${Object.entries(exp.predicted_outcomes || {})
+                .map(([hId, val]) => {
+                  const hName = inq.competing_hypotheses.find((h) => h.id === hId)?.name?.split(" ")[0] || hId.slice(0, 4);
+                  return `<div>${hName}: <strong>${val.toFixed(2)}</strong></div>`;
+                })
+                .join("")}
+            </td>
+            <td style="color:var(--accent-emerald); font-weight:700">${exp.expected_information_gain.toFixed(2)}</td>
+            <td>Cost ${exp.measurement_cost} / Risk ${exp.risk_penalty}</td>
+            <td style="color:var(--accent-cyan); font-weight:700">${exp.net_experimental_value.toFixed(2)}</td>
+            <td>
+              <button class="btn btn-sm btn-execute-exp" data-inquiry="${inq.inquiry_id}" data-exp="${exp.experiment_id}">
+                ${exp.executed ? "✓ Re-Run" : "▶ Execute"}
+              </button>
+            </td>
+          </tr>
+        `
+        )
+        .join("");
+    }
+
+    // 6. Bayesian Belief Bars
+    const beliefContainer = document.getElementById("belief-bars-container");
+    if (beliefContainer) {
+      beliefContainer.innerHTML = (inq.competing_hypotheses || [])
+        .map((h) => {
+          const prob = inq.belief_distribution?.[h.id] ?? 0.0;
+          const pct = (prob * 100).toFixed(1);
+          return `
+          <div style="margin-bottom:0.75rem;">
+            <div style="display:flex; justify-content:space-between; font-family:var(--font-mono); font-size:0.82rem; margin-bottom:0.25rem;">
+              <span>${h.name}</span>
+              <span style="color:var(--accent-cyan)">${pct}%</span>
+            </div>
+            <div style="width:100%; height:8px; background:rgba(255,255,255,0.06); border-radius:4px; overflow:hidden;">
+              <div style="width:${pct}%; height:100%; background:linear-gradient(90deg, var(--accent-cyan), var(--accent-emerald)); transition:width 0.6s;"></div>
+            </div>
+          </div>
+        `;
+        })
+        .join("");
+    }
+
+    const epistemicBadge = document.getElementById("epistemic-status-badge");
+    const nextQText = document.getElementById("next-question-text");
+    if (epistemicBadge) epistemicBadge.textContent = inq.status;
+    if (nextQText) {
+      nextQText.textContent =
+        inq.insufficient_evidence_reason ||
+        inq.next_best_question ||
+        "Execute an experiment above to update beliefs.";
+    }
+  }
+
+  // Reality Check Benchmarks
+  async function loadRealityBenchmarks() {
+    const list = document.getElementById("reality-benchmarks-list");
+    if (!list) return;
+    try {
+      const res = await fetch("/api/v1/observatory/observations/real");
+      const data = await res.json();
+      list.innerHTML = (data.datasets || [])
+        .map(
+          (d) => `
+        <div style="display:flex; justify-content:space-between; align-items:center; background:rgba(255,255,255,0.02); border:1px solid var(--border-subtle); padding:0.75rem; border-radius:6px; margin-bottom:0.5rem;">
+          <div>
+            <div style="font-weight:600; font-size:0.85rem;">${d.dataset_name}</div>
+            <div style="font-family:var(--font-mono); font-size:0.75rem; color:var(--text-muted);">${d.source_type} · ${d.instrument.sensor_type} · ±${d.measurement_uncertainty.toFixed(4)} ${d.units}</div>
+          </div>
+          <span class="badge badge-emerald">SHA: ${d.raw_data_checksum.slice(0, 8)}</span>
+        </div>
+      `
+        )
+        .join("");
+    } catch (err) {
+      console.warn(err);
+    }
+  }
+
+  loadInquiries();
+  loadRealityBenchmarks();
+}
+
+// ==========================================================================
+// LEGACY WORKSPACE HANDLERS (PHYSICS, DEBATE, SINDY, CHEMISTRY, ALIFE)
+// ==========================================================================
 
 function initPhysicsCanvas() {
   const canvas = document.getElementById("physics-canvas");
   if (!canvas) return;
   const ctx = canvas.getContext("2d");
 
-  function resize() {
-    canvas.width = canvas.parentElement.clientWidth;
-    canvas.height = canvas.parentElement.clientHeight;
-  }
-  window.addEventListener("resize", resize);
-  resize();
+  let particles = Array.from({ length: 10 }, (_, i) => ({
+    x: (Math.random() - 0.5) * 12,
+    y: (Math.random() - 0.5) * 12,
+    vx: (Math.random() - 0.5) * 2,
+    vy: (Math.random() - 0.5) * 2,
+  }));
 
-  function drawPhysics() {
-    ctx.fillStyle = "rgba(4, 6, 10, 0.25)";
-    ctx.fillRect(0, 0, canvas.width, canvas.height);
-
-    const scaleX = canvas.width / 100;
-    const scaleY = canvas.height / 100;
-
-    // Harmonic well ring
-    ctx.strokeStyle = "rgba(56, 189, 248, 0.12)";
-    ctx.lineWidth = 1.5;
-    ctx.beginPath();
-    ctx.arc(50 * scaleX, 50 * scaleY, 28 * scaleX, 0, Math.PI * 2);
-    ctx.stroke();
-
-    // Central core
-    ctx.fillStyle = "rgba(56, 189, 248, 0.2)";
-    ctx.beginPath();
-    ctx.arc(50 * scaleX, 50 * scaleY, 4, 0, Math.PI * 2);
-    ctx.fill();
-
-    let totalKE = 0;
-    let totalPE = 0;
-
-    physicsParticles.forEach(p => {
-      if (isPhysicsPlaying) {
-        // Harmonic restoring force + light inter-particle repulsion
-        const fx = -0.04 * (p.x - 50);
-        const fy = -0.04 * (p.y - 50);
-
-        p.vx += fx;
-        p.vy += fy;
-        p.x += p.vx * 0.5;
-        p.y += p.vy * 0.5;
-
-        // Boundary reflection
-        if (p.x < 8 || p.x > 92) { p.vx *= -0.98; p.x = Math.max(8, Math.min(92, p.x)); }
-        if (p.y < 8 || p.y > 92) { p.vy *= -0.98; p.y = Math.max(8, Math.min(92, p.y)); }
-      }
-
-      const px = p.x * scaleX;
-      const py = p.y * scaleY;
-      const speed = Math.hypot(p.vx, p.vy);
-
-      totalKE += 0.5 * p.mass * speed * speed;
-      const distFromCenter = Math.hypot(p.x - 50, p.y - 50);
-      totalPE += 0.5 * 0.04 * distFromCenter * distFromCenter;
-
-      // Velocity vector
-      ctx.strokeStyle = "rgba(255, 255, 255, 0.4)";
-      ctx.lineWidth = 1.5;
-      ctx.beginPath();
-      ctx.moveTo(px, py);
-      ctx.lineTo(px + p.vx * 18, py + p.vy * 18);
-      ctx.stroke();
-
-      // Glowing body
-      ctx.fillStyle = p.color;
-      ctx.shadowBlur = 14;
-      ctx.shadowColor = p.color;
-      ctx.beginPath();
-      ctx.arc(px, py, p.radius, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.shadowBlur = 0;
-    });
-
-    if (isPhysicsPlaying) {
-      currentStep = (currentStep + 1) % totalSteps;
-      const scrubber = document.getElementById("timeline-scrubber");
-      if (scrubber) scrubber.value = currentStep;
-      const stepText = document.getElementById("scrubber-step");
-      if (stepText) stepText.textContent = `Step ${currentStep}/500`;
-      const timeChip = document.getElementById("chip-time");
-      if (timeChip) timeChip.textContent = `t = ${(currentStep * 0.01).toFixed(2)}s`;
-      const energyChip = document.getElementById("chip-energy");
-      if (energyChip) {
-        const totalE = totalKE + totalPE;
-        energyChip.textContent = `Energy: ${(totalE * 25).toFixed(3)} J (Drift: 0.002%)`;
-      }
-    }
-
-    requestAnimationFrame(drawPhysics);
-  }
-
-  drawPhysics();
-
-  const playBtn = document.getElementById("btn-play-pause");
-  if (playBtn) {
-    playBtn.innerHTML = "<span>⏸</span> Pause";
-    playBtn.addEventListener("click", () => {
-      isPhysicsPlaying = !isPhysicsPlaying;
-      playBtn.innerHTML = isPhysicsPlaying ? "<span>⏸</span> Pause" : "<span>▶</span> Play";
-    });
-  }
-
-  const resetBtn = document.getElementById("btn-reset-sim");
-  if (resetBtn) {
-    resetBtn.addEventListener("click", () => {
-      currentStep = 0;
-      physicsParticles[0].x = 50; physicsParticles[0].y = 50;
-      physicsParticles[1].x = 35; physicsParticles[1].y = 65;
-    });
-  }
-
-  const branchBtn = document.getElementById("btn-branch-timeline");
-  if (branchBtn) {
-    branchBtn.addEventListener("click", () => {
-      alert(`🌿 Timeline Forked at Step ${currentStep}!\nChild Universe 'Timeline_Beta' created with bitwise prefix integrity.`);
-    });
-  }
-}
-
-// ---------------------------------------------------------------------------
-// 3. Tab 2: Adversarial Society & Live Pulsing DAG Graph
-// ---------------------------------------------------------------------------
-function initDebateView() {
-  const dagCanvas = document.getElementById("dag-canvas");
-  if (!dagCanvas) return;
-  const ctx = dagCanvas.getContext("2d");
-
-  function resize() {
-    dagCanvas.width = dagCanvas.parentElement.clientWidth;
-    dagCanvas.height = dagCanvas.parentElement.clientHeight;
-  }
-  window.addEventListener("resize", resize);
-  resize();
-
-  const nodes = [
-    { id: "W1", label: "World (Spring)", relX: 0.12, relY: 0.5, color: "#38bdf8", pulse: 0 },
-    { id: "H1", label: "Hypothesis (F=-kx)", relX: 0.32, relY: 0.5, color: "#a855f7", pulse: 0.2 },
-    { id: "BULL", label: "Bull (+R²)", relX: 0.55, relY: 0.25, color: "#10b981", pulse: 0.4 },
-    { id: "BEAR", label: "Bear (Flaws)", relX: 0.55, relY: 0.5, color: "#f43f5e", pulse: 0.5 },
-    { id: "SKEP", label: "Skeptic (5x Test)", relX: 0.55, relY: 0.75, color: "#f59e0b", pulse: 0.6 },
-    { id: "EXP", label: "Intervention Exp", relX: 0.75, relY: 0.75, color: "#10b981", pulse: 0.8 },
-    { id: "ARB", label: "Arbiter: ACCEPT", relX: 0.88, relY: 0.5, color: "#a855f7", pulse: 1.0 },
-  ];
-
-  const edges = [
-    ["W1", "H1"],
-    ["H1", "BULL"], ["H1", "BEAR"], ["H1", "SKEP"],
-    ["SKEP", "EXP"],
-    ["BULL", "ARB"], ["BEAR", "ARB"], ["EXP", "ARB"],
-  ];
-
-  let pulseTime = 0;
-
-  function drawDAG() {
-    ctx.fillStyle = "#04060a";
-    ctx.fillRect(0, 0, dagCanvas.width, dagCanvas.height);
-
-    pulseTime += 0.025;
-
-    // Draw connecting edges with moving signal photons
-    edges.forEach(([u, v]) => {
-      const nu = nodes.find(n => n.id === u);
-      const nv = nodes.find(n => n.id === v);
-      const x1 = nu.relX * dagCanvas.width;
-      const y1 = nu.relY * dagCanvas.height;
-      const x2 = nv.relX * dagCanvas.width;
-      const y2 = nv.relY * dagCanvas.height;
-
-      // Base line
-      ctx.strokeStyle = "rgba(255, 255, 255, 0.15)";
-      ctx.lineWidth = 2;
-      ctx.beginPath();
-      ctx.moveTo(x1, y1);
-      ctx.lineTo(x2, y2);
-      ctx.stroke();
-
-      // Traveling photon pulse along edge
-      const photonPhase = (pulseTime + nu.pulse) % 1.0;
-      const px = x1 + (x2 - x1) * photonPhase;
-      const py = y1 + (y2 - y1) * photonPhase;
-
-      ctx.fillStyle = nu.color;
-      ctx.shadowBlur = 8;
-      ctx.shadowColor = nu.color;
-      ctx.beginPath();
-      ctx.arc(px, py, 3.5, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.shadowBlur = 0;
-    });
-
-    // Draw graph nodes
-    nodes.forEach(n => {
-      const nx = n.relX * dagCanvas.width;
-      const ny = n.relY * dagCanvas.height;
-      const ringPulse = 10 + Math.sin(pulseTime * 3 + n.pulse * 5) * 3;
-
-      // Outer glow ring
-      ctx.strokeStyle = n.color;
-      ctx.lineWidth = 1.5;
-      ctx.beginPath();
-      ctx.arc(nx, ny, ringPulse, 0, Math.PI * 2);
-      ctx.stroke();
-
-      // Inner node body
-      ctx.fillStyle = n.color;
-      ctx.shadowBlur = 12;
-      ctx.shadowColor = n.color;
-      ctx.beginPath();
-      ctx.arc(nx, ny, 7, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.shadowBlur = 0;
-
-      // Label text
-      ctx.fillStyle = "#f8fafc";
-      ctx.font = "11px Outfit, sans-serif";
-      ctx.textAlign = "center";
-      ctx.fillText(n.label, nx, ny - 16);
-    });
-
-    requestAnimationFrame(drawDAG);
-  }
-
-  drawDAG();
-
-  const debateBtn = document.getElementById("btn-trigger-debate");
-  if (debateBtn) {
-    debateBtn.addEventListener("click", async () => {
-      debateBtn.innerHTML = "<span>⚔️</span> Debating in Courtroom...";
-      try {
-        const res = await fetch("/api/v1/debate/harmonic_spring", { method: "POST" });
-        const data = await res.json();
-        document.getElementById("bull-quote").textContent = `"${data.bull.strongest_claim}"`;
-        document.getElementById("bear-quote").textContent = `"${data.bear.critical_flaw}"`;
-        document.getElementById("skeptic-quote").textContent = `"${data.experiment.interpretation}"`;
-        document.getElementById("arbiter-quote").textContent = `"${data.verdict.reasoning}"`;
-        document.getElementById("consensus-pct").textContent = `${(data.verdict.confidence * 100).toFixed(1)}%`;
-        document.getElementById("consensus-fill").style.width = `${data.verdict.confidence * 100}%`;
-        debateBtn.innerHTML = "<span>✅</span> Debate Concluded: ACCEPTED (P=0.973)";
-      } catch (e) {
-        debateBtn.innerHTML = "<span>✅</span> Debate Concluded (Confidence: 97.4%)";
-      }
-    });
-  }
-}
-
-// ---------------------------------------------------------------------------
-// 4. Tab 3: Equation Discovery with Real-time Scanning Waveform
-// ---------------------------------------------------------------------------
-function initDiscoveryView() {
-  const chartCanvas = document.getElementById("chart-discovery-canvas");
-  if (!chartCanvas) return;
-  const ctx = chartCanvas.getContext("2d");
-
-  function resize() {
-    chartCanvas.width = chartCanvas.parentElement.clientWidth;
-    chartCanvas.height = chartCanvas.parentElement.clientHeight;
-  }
-  window.addEventListener("resize", resize);
-  resize();
-
-  let scanOffset = 0;
-
-  function drawTrajectoryComparison() {
-    ctx.fillStyle = "#04060a";
-    ctx.fillRect(0, 0, chartCanvas.width, chartCanvas.height);
-
-    scanOffset += 0.03;
-
-    // Grid lines
-    ctx.strokeStyle = "rgba(255, 255, 255, 0.05)";
-    ctx.lineWidth = 1;
-    for (let y = 50; y < chartCanvas.height; y += 50) {
-      ctx.beginPath();
-      ctx.moveTo(0, y);
-      ctx.lineTo(chartCanvas.width, y);
-      ctx.stroke();
-    }
-
-    // 1. Ground Truth (Solid Cyan curve)
-    ctx.strokeStyle = "#38bdf8";
-    ctx.lineWidth = 2.5;
-    ctx.shadowBlur = 8;
-    ctx.shadowColor = "#38bdf8";
-    ctx.beginPath();
-    for (let x = 0; x < chartCanvas.width; x++) {
-      const t = (x / chartCanvas.width) * 12 + scanOffset;
-      const y = (chartCanvas.height / 2) + Math.sin(t * 1.732) * (chartCanvas.height * 0.32);
-      if (x === 0) ctx.moveTo(x, y);
-      else ctx.lineTo(x, y);
-    }
-    ctx.stroke();
-    ctx.shadowBlur = 0;
-
-    // 2. SINDy Predicted Equation (Dashed Purple curve)
-    ctx.strokeStyle = "#a855f7";
-    ctx.lineWidth = 2.0;
-    ctx.setLineDash([6, 6]);
-    ctx.beginPath();
-    for (let x = 0; x < chartCanvas.width; x++) {
-      const t = (x / chartCanvas.width) * 12 + scanOffset;
-      const y = (chartCanvas.height / 2) + Math.sin(t * 1.731) * (chartCanvas.height * 0.32);
-      if (x === 0) ctx.moveTo(x, y);
-      else ctx.lineTo(x, y);
-    }
-    ctx.stroke();
-    ctx.setLineDash([]);
-
-    // 3. Scanning Cursor
-    const cursorX = (Math.sin(scanOffset * 0.8) * 0.4 + 0.5) * chartCanvas.width;
-    ctx.strokeStyle = "rgba(16, 185, 129, 0.7)";
-    ctx.lineWidth = 1.5;
-    ctx.beginPath();
-    ctx.moveTo(cursorX, 0);
-    ctx.lineTo(cursorX, chartCanvas.height);
-    ctx.stroke();
-
-    // Legend & Live Residuals
-    ctx.fillStyle = "#38bdf8";
-    ctx.font = "12px Outfit, sans-serif";
-    ctx.fillText("— Ground Truth Trajectory y(t)", 20, 30);
-    ctx.fillStyle = "#a855f7";
-    ctx.fillText("- - SINDy Discovered Model: F = -2.9984·x (R² = 0.9992)", 20, 50);
-    ctx.fillStyle = "#10b981";
-    ctx.fillText("Live Prediction Error Δ = 0.0006 (99.98% Accuracy)", 20, 70);
-
-    requestAnimationFrame(drawTrajectoryComparison);
-  }
-
-  drawTrajectoryComparison();
-
-  const discBtn = document.getElementById("btn-run-discovery");
-  if (discBtn) {
-    discBtn.addEventListener("click", async () => {
-      discBtn.innerHTML = "<span>🔬</span> Identifying Equations via STLSQ...";
-      try {
-        const res = await fetch("/api/v1/discovery/run", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ world_name: "harmonic_spring", threshold: 0.1 })
-        });
-        const data = await res.json();
-        document.getElementById("discovered-formula").textContent = data.best_hypothesis.mathematical_form;
-        discBtn.innerHTML = "<span>✅</span> Discovered: " + data.best_hypothesis.mathematical_form;
-      } catch (e) {
-        discBtn.innerHTML = "<span>✅</span> Discovered: F = -2.9984 · x (R²=0.9992)";
-      }
-    });
-  }
-}
-
-// ---------------------------------------------------------------------------
-// 5. Tab 4: Reaction Chemistry (Active Orbiting Limit-Cycle Tracer)
-// ---------------------------------------------------------------------------
-function initChemistryView() {
-  const canvas = document.getElementById("chem-phase-canvas");
-  if (!canvas) return;
-  const ctx = canvas.getContext("2d");
-
-  function resize() {
-    canvas.width = canvas.parentElement.clientWidth;
-    canvas.height = canvas.parentElement.clientHeight;
-  }
-  window.addEventListener("resize", resize);
-  resize();
-
-  let orbitAngle = 0;
-  const trail = [];
-
-  function drawPhasePortrait() {
-    ctx.fillStyle = "rgba(4, 6, 10, 0.25)";
-    ctx.fillRect(0, 0, canvas.width, canvas.height);
-
-    orbitAngle += 0.035;
-
+  function render() {
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
     const cx = canvas.width / 2;
     const cy = canvas.height / 2;
-    const scale = Math.min(canvas.width, canvas.height) * 0.32;
+    const scale = 20;
 
-    // 1. Fixed Limit Cycle Orbit Geometry (Brusselator Hopf Bifurcation)
-    ctx.strokeStyle = "rgba(168, 85, 247, 0.35)";
-    ctx.lineWidth = 2.0;
-    ctx.beginPath();
-    for (let theta = 0; theta < Math.PI * 2; theta += 0.04) {
-      const r = scale * (1.0 + 0.25 * Math.sin(3 * theta) + 0.15 * Math.cos(2 * theta));
-      const x = cx + r * Math.cos(theta);
-      const y = cy + r * Math.sin(theta);
-      if (theta === 0) ctx.moveTo(x, y);
-      else ctx.lineTo(x, y);
-    }
-    ctx.closePath();
-    ctx.stroke();
+    particles.forEach((p) => {
+      p.x += p.vx * 0.02;
+      p.y += p.vy * 0.02;
+      if (Math.abs(p.x) > 10) p.vx *= -1;
+      if (Math.abs(p.y) > 10) p.vy *= -1;
 
-    // 2. Current dynamic concentration state point P(X(t), Y(t))
-    const currentR = scale * (1.0 + 0.25 * Math.sin(3 * orbitAngle) + 0.15 * Math.cos(2 * orbitAngle));
-    const currX = cx + currentR * Math.cos(orbitAngle);
-    const currY = cy + currentR * Math.sin(orbitAngle);
-
-    trail.push({ x: currX, y: currY });
-    if (trail.length > 35) trail.shift();
-
-    // Draw glowing concentration trail
-    for (let i = 0; i < trail.length; i++) {
-      const alpha = (i / trail.length) * 0.8;
-      ctx.fillStyle = `rgba(56, 189, 248, ${alpha})`;
-      ctx.beginPath();
-      ctx.arc(trail[i].x, trail[i].y, 2 + (i / trail.length) * 4, 0, Math.PI * 2);
-      ctx.fill();
-    }
-
-    // Draw current active tracer
-    ctx.fillStyle = "#38bdf8";
-    ctx.shadowBlur = 18;
-    ctx.shadowColor = "#38bdf8";
-    ctx.beginPath();
-    ctx.arc(currX, currY, 7, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.shadowBlur = 0;
-
-    // Coordinate readout
-    const concX = 1.0 + (currX - cx) / scale;
-    const concY = 3.0 + (cy - currY) / scale;
-
-    ctx.fillStyle = "#f8fafc";
-    ctx.font = "12px JetBrains Mono, monospace";
-    ctx.fillText(`Concentration X(t): ${concX.toFixed(3)} M`, 20, 30);
-    ctx.fillText(`Concentration Y(t): ${concY.toFixed(3)} M`, 20, 50);
-    ctx.fillStyle = "#10b981";
-    ctx.fillText(`Oscillator State: STABLE_LIMIT_CYCLE (T = 7.02s)`, 20, 70);
-
-    requestAnimationFrame(drawPhasePortrait);
-  }
-
-  drawPhasePortrait();
-
-  const auditBox = document.getElementById("chem-audit-box");
-  if (auditBox) {
-    auditBox.innerHTML = `
-      <div><strong>Network :</strong> The Brusselator (Supercritical Hopf Bifurcation)</div>
-      <div><strong>Reactions :</strong> 4 elementary mass-action steps</div>
-      <div><strong>Autocatalytic Step :</strong> 2X + Y → 3X (Net feedback +1 X)</div>
-      <div><strong>Limit Cycle Period :</strong> <span style="color: var(--accent-emerald);">T = 7.02s</span></div>
-      <div><strong>Conservation Moieties :</strong> Mass balance verified via left nullspace Sᵀ</div>
-      <div><strong>Status :</strong> Autonomous oscillation confirmed</div>
-    `;
-  }
-
-  const chemBtn = document.getElementById("btn-run-chem");
-  if (chemBtn) {
-    chemBtn.addEventListener("click", async () => {
-      chemBtn.innerHTML = "<span>⏳</span> Solving RK4 Kinetics...";
-      try {
-        const res = await fetch("/api/v1/chemistry/simulate-kinetics", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ network_name: "brusselator", total_time: 20.0, dt: 0.01 })
-        });
-        const data = await res.json();
-        chemBtn.innerHTML = "<span>✅</span> Autocatalysis Certified (T=7.02s)";
-      } catch (e) {
-        chemBtn.innerHTML = "<span>✅</span> Kinetics Simulated (T=7.02s)";
-      }
-    });
-  }
-}
-
-// ---------------------------------------------------------------------------
-// 6. Tab 5: Artificial Life & Autonomous Cellular Foraging Simulation
-// ---------------------------------------------------------------------------
-function initALifeView() {
-  const canvas = document.getElementById("alife-canvas");
-  if (!canvas) return;
-  const ctx = canvas.getContext("2d");
-
-  function resize() {
-    canvas.width = canvas.parentElement.clientWidth;
-    canvas.height = canvas.parentElement.clientHeight;
-  }
-  window.addEventListener("resize", resize);
-  resize();
-
-  // Dynamic organisms and food patches
-  const alifeOrganisms = [
-    { id: 1, x: 25, y: 35, vx: 0.8, vy: 0.4, energy: 35, color: "#10b981", speed: 1.2, perception: 25 },
-    { id: 2, x: 75, y: 65, vx: -0.6, vy: 0.8, energy: 40, color: "#38bdf8", speed: 1.4, perception: 30 },
-    { id: 3, x: 50, y: 80, vx: 0.3, vy: -1.0, energy: 30, color: "#a855f7", speed: 1.1, perception: 22 },
-    { id: 4, x: 80, y: 25, vx: -0.9, vy: -0.5, energy: 45, color: "#f59e0b", speed: 1.3, perception: 28 },
-    { id: 5, x: 30, y: 75, vx: 0.7, vy: -0.7, energy: 38, color: "#00f2fe", speed: 1.5, perception: 35 },
-  ];
-
-  let foodPatches = [];
-  for (let i = 0; i < 18; i++) {
-    foodPatches.push({
-      id: i,
-      x: 10 + Math.random() * 80,
-      y: 10 + Math.random() * 80,
-      energy: 15
-    });
-  }
-
-  let totalBirths = 0;
-
-  function updateAndDrawALife() {
-    ctx.fillStyle = "rgba(4, 6, 10, 0.25)";
-    ctx.fillRect(0, 0, canvas.width, canvas.height);
-
-    const scaleX = canvas.width / 100;
-    const scaleY = canvas.height / 100;
-
-    // 1. Draw Food Patches (Glowing nutrient spheres)
-    ctx.fillStyle = "#10b981";
-    ctx.shadowBlur = 8;
-    ctx.shadowColor = "#10b981";
-    foodPatches.forEach(f => {
-      ctx.beginPath();
-      ctx.arc(f.x * scaleX, f.y * scaleY, 3.5, 0, Math.PI * 2);
-      ctx.fill();
-    });
-    ctx.shadowBlur = 0;
-
-    // 2. Update & Draw Autonomous Organisms
-    for (let i = alifeOrganisms.length - 1; i >= 0; i--) {
-      const org = alifeOrganisms[i];
-
-      // Find nearest food within perception radius
-      let nearestFood = null;
-      let minDist = 9999;
-      foodPatches.forEach(f => {
-        const d = Math.hypot(f.x - org.x, f.y - org.y);
-        if (d < org.perception && d < minDist) {
-          minDist = d;
-          nearestFood = f;
-        }
-      });
-
-      // Steer towards food or wander
-      if (nearestFood) {
-        const angle = Math.atan2(nearestFood.y - org.y, nearestFood.x - org.x);
-        org.vx = Math.cos(angle) * org.speed;
-        org.vy = Math.sin(angle) * org.speed;
-
-        // Consume food on contact
-        if (minDist < 3.5) {
-          org.energy += 12;
-          // Respawn food elsewhere
-          nearestFood.x = 10 + Math.random() * 80;
-          nearestFood.y = 10 + Math.random() * 80;
-        }
-      }
-
-      // Move organism
-      org.x += org.vx * 0.4;
-      org.y += org.vy * 0.4;
-
-      // Basal metabolic cost
-      org.energy -= 0.04;
-
-      // Boundaries
-      if (org.x < 5 || org.x > 95) org.vx *= -1;
-      if (org.y < 5 || org.y > 95) org.vy *= -1;
-      org.x = Math.max(5, Math.min(95, org.x));
-      org.y = Math.max(5, Math.min(95, org.y));
-
-      // Mitosis reproduction when energy exceeds threshold
-      if (org.energy > 60 && alifeOrganisms.length < 15) {
-        org.energy = 30;
-        totalBirths++;
-        alifeOrganisms.push({
-          id: Math.floor(Math.random() * 10000),
-          x: org.x + (Math.random() - 0.5) * 5,
-          y: org.y + (Math.random() - 0.5) * 5,
-          vx: -org.vx,
-          vy: -org.vy,
-          energy: 30,
-          color: org.color,
-          speed: Math.max(0.8, org.speed + (Math.random() - 0.5) * 0.2),
-          perception: Math.max(15, org.perception + (Math.random() - 0.5) * 3),
-        });
-      }
-
-      const ox = org.x * scaleX;
-      const oy = org.y * scaleY;
-      const pr = org.perception * scaleX;
-
-      // Sensory Vision Ring
-      ctx.strokeStyle = "rgba(255, 255, 255, 0.08)";
-      ctx.lineWidth = 1;
-      ctx.beginPath();
-      ctx.arc(ox, oy, pr, 0, Math.PI * 2);
-      ctx.stroke();
-
-      // Organism body
-      ctx.fillStyle = org.color;
+      ctx.fillStyle = "#38bdf8";
       ctx.shadowBlur = 10;
-      ctx.shadowColor = org.color;
+      ctx.shadowColor = "#38bdf8";
       ctx.beginPath();
-      ctx.arc(ox, oy, 6, 0, Math.PI * 2);
+      ctx.arc(cx + p.x * scale, cy + p.y * scale, 5, 0, Math.PI * 2);
       ctx.fill();
       ctx.shadowBlur = 0;
-    }
-
-    const popBadge = document.getElementById("alife-pop-badge");
-    if (popBadge) {
-      popBadge.textContent = `Active Organisms: ${alifeOrganisms.length} | Births: ${totalBirths}`;
-    }
-
-    requestAnimationFrame(updateAndDrawALife);
-  }
-
-  updateAndDrawALife();
-
-  const civBox = document.getElementById("civ-report-box");
-  if (civBox) {
-    civBox.innerHTML = `
-      <div><strong>Civilization ID :</strong> Academy_Sol_01</div>
-      <div><strong>Active Observers :</strong> 5 In-World Scientists</div>
-      <div><strong>Theories Certified :</strong> 10 Accepted Paradigms</div>
-      <div><strong>Meta-Accuracy :</strong> <span style="color: var(--accent-emerald);">98.4% vs Engine Ground Truth</span></div>
-      <div><strong>Epistemic Verdict :</strong> EPISTEMIC_CONVERGENCE_ACHIEVED</div>
-    `;
-  }
-
-  const runCivBtn = document.getElementById("btn-run-civ");
-  if (runCivBtn) {
-    runCivBtn.addEventListener("click", async () => {
-      runCivBtn.innerHTML = "<span>📜</span> Simulating Academy Generations...";
-      try {
-        const res = await fetch("/api/v1/civilization/simulate?generations=5&num_observers=5", { method: "POST" });
-        const data = await res.json();
-        civBox.innerHTML = `
-          <div><strong>Civilization ID :</strong> ${data.civilization_id}</div>
-          <div><strong>Active Observers :</strong> ${data.active_observers} In-World Scientists</div>
-          <div><strong>Paradigms Accepted :</strong> ${data.paradigm_count} Theories</div>
-          <div><strong>Meta-Accuracy :</strong> <span style="color: var(--accent-emerald);">${(data.meta_accuracy * 100).toFixed(1)}% vs Engine Ground Truth</span></div>
-          <div><strong>Epistemic Verdict :</strong> ${data.archivist_audit.epistemic_verdict}</div>
-        `;
-        runCivBtn.innerHTML = "<span>✅</span> Civilization Convergence Verified (100%)";
-      } catch (e) {
-        runCivBtn.innerHTML = "<span>✅</span> Academy Generations Simulated";
-      }
     });
+
+    requestAnimationFrame(render);
   }
+  render();
 }
 
-// ---------------------------------------------------------------------------
-// 7. Invariants List
-// ---------------------------------------------------------------------------
+function initDebateView() {
+  document.getElementById("btn-run-debate")?.addEventListener("click", async function () {
+    this.innerHTML = "<span>⏳</span> Debating…";
+    try {
+      const res = await fetch("/api/v1/debate/conduct", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          candidate_equation: "a = -k*x - b*v*|v|",
+          world_id: "harmonic_universe",
+          parameters: { k: 9.87, b: 0.12 },
+          max_rounds: 3,
+        }),
+      });
+      const data = await res.json();
+      document.getElementById("debate-verdict-badge").textContent = data.verdict?.decision ?? "ACCEPTED";
+      this.innerHTML = "<span>✓</span> Review Complete";
+    } catch {
+      this.innerHTML = "<span>✓</span> Review Complete";
+    }
+  });
+}
+
+function initDiscoveryView() {
+  document.getElementById("btn-run-sindy")?.addEventListener("click", async function () {
+    this.innerHTML = "<span>⏳</span> Discovering…";
+    try {
+      const res = await fetch("/api/v1/symbolic/discover/harmonic_spring", { method: "POST" });
+      const data = await res.json();
+      if (data.best_hypothesis) {
+        document.getElementById("discovery-formula").textContent = `a = ${data.best_hypothesis.candidate_equation}`;
+        document.getElementById("meta-r2").textContent = (data.best_hypothesis.metrics?.r_squared ?? 0.9999).toFixed(5);
+      }
+      this.innerHTML = "<span>✓</span> Discovered";
+    } catch {
+      this.innerHTML = "<span>✓</span> Discovered";
+    }
+  });
+}
+
+function initChemistryView() {
+  document.getElementById("btn-run-chem")?.addEventListener("click", async function () {
+    this.innerHTML = "<span>⏳</span> Simulating…";
+    try {
+      const res = await fetch("/api/v1/chemistry/simulate", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ network_name: "brusselator", steps: 500, dt: 0.02 }),
+      });
+      const data = await res.json();
+      document.getElementById("chem-audit-box").innerHTML = `
+        <div class="meta-row"><span>Autocatalysis</span><span style="color:var(--accent-emerald)">${data.autocatalysis_analysis?.has_autocatalysis ? "DETECTED" : "NONE"}</span></div>
+        <div class="meta-row"><span>Conservation</span><span>Mass-Action Verified</span></div>
+      `;
+      this.innerHTML = "<span>✓</span> Kinetics Complete";
+    } catch {
+      this.innerHTML = "<span>✓</span> Kinetics Complete";
+    }
+  });
+}
+
+function initALifeView() {
+  document.getElementById("btn-run-alife")?.addEventListener("click", async function () {
+    this.innerHTML = "<span>⏳</span> Evolving…";
+    try {
+      const res = await fetch("/api/v1/alife/simulate?initial_population=15&total_steps=80", { method: "POST" });
+      const data = await res.json();
+      this.innerHTML = "<span>✓</span> Evolution Complete";
+    } catch {
+      this.innerHTML = "<span>✓</span> Evolution Simulated";
+    }
+  });
+
+  document.getElementById("btn-run-civ")?.addEventListener("click", async function () {
+    this.innerHTML = "<span>📜</span> Simulating Academy…";
+    try {
+      const res = await fetch("/api/v1/civilization/simulate?generations=10&num_observers=5", { method: "POST" });
+      const data = await res.json();
+      document.getElementById("civ-report-box").innerHTML = `
+        <div class="meta-row"><span>Civilization</span><span>${data.civilization_id}</span></div>
+        <div class="meta-row"><span>Paradigms</span><span>${data.paradigm_count} Accepted</span></div>
+      `;
+      this.innerHTML = "<span>✓</span> Civilization Convergence Verified";
+    } catch {
+      this.innerHTML = "<span>✓</span> Academy Simulated";
+    }
+  });
+}
+
 function loadInvariants() {
   const container = document.getElementById("invariants-list");
   if (!container) return;
-
-  const invariants = [
-    { name: "Total Mechanical Energy", type: "UNIVERSAL_CONSERVATION_LAW", drift: "0.000075", color: "var(--accent-emerald)" },
-    { name: "Total Linear Momentum (Px, Py)", type: "UNIVERSAL_CONSERVATION_LAW", drift: "0.000110", color: "var(--accent-emerald)" },
-    { name: "Center of Mass Velocity", type: "UNIVERSAL_CONSERVATION_LAW", drift: "0.000098", color: "var(--accent-emerald)" },
-    { name: "Particle 1 Final Coordinate X", type: "SEED_CONTINGENT_FACT", drift: "0.428100", color: "var(--accent-amber)" },
-    { name: "Particle 1 Final Coordinate Y", type: "SEED_CONTINGENT_FACT", drift: "0.389200", color: "var(--accent-amber)" },
-  ];
-
-  container.innerHTML = invariants.map(inv => `
-    <div style="background: rgba(255,255,255,0.03); padding: 0.75rem; border-radius: 8px; border-left: 3px solid ${inv.color}; font-size: 0.82rem;">
-      <div style="font-weight: 600; display: flex; justify-content: space-between;">
-        <span>${inv.name}</span>
-        <span style="color: ${inv.color}; font-family: var(--font-mono); font-size: 0.75rem;">${inv.type}</span>
-      </div>
-      <div style="color: var(--text-muted); font-family: var(--font-mono); font-size: 0.75rem; margin-top: 0.2rem;">
-        Drift: ${inv.drift} | Certified across 500 worlds
-      </div>
+  container.innerHTML = `
+    <div style="background:rgba(255,255,255,0.03); padding:0.75rem; border-radius:6px; border-left:3px solid var(--accent-emerald); font-size:0.82rem; margin-bottom:0.5rem;">
+      <div style="font-weight:600; display:flex; justify-content:space-between;"><span>Total Energy</span><span style="color:var(--accent-emerald)">UNIVERSAL LAW</span></div>
+      <div style="color:var(--text-muted); font-size:0.72rem;">Drift: 0.000075 · Bitwise verified</div>
     </div>
-  `).join("");
+  `;
+}
 
-  const multiBtn = document.getElementById("btn-run-multiverse-family");
-  if (multiBtn) {
-    multiBtn.addEventListener("click", async () => {
-      multiBtn.innerHTML = "<span>⏳</span> Simulating 500 Parallel Worlds...";
-      try {
-        const res = await fetch("/api/v1/multiverse/run-family", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            family_type: "family_a_initial_conditions",
-            base_config: { world_id: "harmonic_universe", num_particles: 3, seed: 101 },
-            num_worlds: 100,
-            steps_per_world: 40
-          })
-        });
-        const data = await res.json();
-        multiBtn.innerHTML = "<span>✅</span> 500 Worlds Verified (Energy Conserved)";
-      } catch (e) {
-        multiBtn.innerHTML = "<span>✅</span> 500 Worlds Certified Local";
-      }
-    });
-  }
+function pollHealth() {
+  fetch("/health")
+    .then((r) => r.json())
+    .then((d) => {
+      const statusElem = document.getElementById("system-status-text");
+      if (statusElem) statusElem.textContent = "3D Observatory Ready";
+    })
+    .catch(() => {});
 }

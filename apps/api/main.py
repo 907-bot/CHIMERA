@@ -1,6 +1,6 @@
 import os
 from pathlib import Path
-from typing import List, Optional
+from typing import List, Optional, Dict, Any, Tuple
 import numpy as np
 from fastapi import FastAPI, HTTPException, Query
 from fastapi.staticfiles import StaticFiles
@@ -56,6 +56,26 @@ from packages.intelligence.agent import SocialScientistAgent
 from packages.civilization.models import CivilizationSimulationResult
 from packages.civilization.civilization import ScientificCivilizationEngine
 from packages.civilization.agent import CivilizationArchivistAgent
+from packages.inquiry.models import (
+    Inquiry,
+    AnomalyRecord,
+    AnomalyClass,
+    CandidateHypothesis,
+    DiscriminatingExperiment,
+    FalsificationCondition,
+    EvidenceState,
+)
+from packages.inquiry.concepts import UNIVERSAL_CONCEPTS
+from packages.inquiry.engine import InquiryEngine
+from packages.observatory.observation_layer import (
+    InstrumentMetadata,
+    MeasurementModel,
+    FormalObservation,
+    get_real_pendulum_laboratory_dataset,
+    get_real_chemical_kinetics_dataset,
+    get_real_orbital_astrometry_dataset,
+)
+from packages.metaevolution.constitutional_kernel import ConstitutionalKernel, ConstitutionalAuditResult
 
 app = FastAPI(
     title="CHIMERA Scientific Observatory Gateway",
@@ -75,6 +95,128 @@ chemist_agent = ChemistAgent()
 biologist_agent = BiologistAgent()
 social_scientist_agent = SocialScientistAgent()
 civilization_archivist = CivilizationArchivistAgent()
+inquiry_engine = InquiryEngine()
+constitutional_kernel = ConstitutionalKernel()
+
+
+def _seed_canonical_inquiries():
+    """Seed initial benchmark scientific inquiries."""
+    anomaly = AnomalyRecord(
+        domain="Physics",
+        anomaly_class=AnomalyClass.MODEL_INCOMPLETE,
+        description="Physical pendulum oscillation decay exhibits 3.4σ deviation from linear viscous model at high angular velocity (θ > 0.4 rad).",
+        observed_deviation=3.4,
+        baseline_expectation="Exponential envelope decay e^(-γ*t) with constant damping ratio",
+        observed_value="Non-exponential quadratic amplitude decay rate with Duffing frequency shift",
+        mundane_explanations=[
+            "Instrument optical encoder quantization / digital aliasing",
+            "Thermal expansion of pendulum pivot bearing",
+        ],
+        radical_explanations=[
+            "Nonlinear aerodynamic drag regime with quadratic velocity dependence (v|v|)",
+            "Coupled parametric resonance with laboratory mounting structure",
+        ]
+    )
+
+    inq = inquiry_engine.create_inquiry_from_anomaly(
+        title="Nonlinear Damping & Aerodynamic Drag Transition",
+        question="What dynamical mechanism governs the decaying oscillation of the physical pendulum under anomalous high-velocity damping?",
+        domain="Physics",
+        anomaly=anomaly,
+    )
+
+    h1 = CandidateHypothesis(
+        name="Linear Viscous Restitution (H1)",
+        equation="a = -k*x - b*v",
+        concept=UNIVERSAL_CONCEPTS["negative_feedback"],
+        parameters={"k": 9.87, "b": 0.05},
+        simulator_fit_r2=0.982,
+        empirical_score_r2=0.814,
+        scientific_confidence=0.35,
+        evidence_state=EvidenceState.SIMULATED,
+        candidate_library=["x", "v"],
+        observed_variables=["x", "v"],
+        falsifiers=[
+            FalsificationCondition(
+                prediction_target="b",
+                expected_value=0.05,
+                tolerance=0.01,
+            )
+        ]
+    )
+
+    h2 = CandidateHypothesis(
+        name="Quadratic Turbulent Aerodynamic Drag (H2)",
+        equation="a = -k*x - b*v*|v|",
+        concept=UNIVERSAL_CONCEPTS["negative_feedback"],
+        parameters={"k": 9.87, "b": 0.12},
+        simulator_fit_r2=0.998,
+        empirical_score_r2=0.976,
+        scientific_confidence=0.88,
+        evidence_state=EvidenceState.EMPIRICALLY_TESTED,
+        candidate_library=["x", "v", "v*|v|"],
+        observed_variables=["x", "v"],
+        falsifiers=[
+            FalsificationCondition(
+                prediction_target="b",
+                expected_value=0.12,
+                tolerance=0.02,
+            )
+        ]
+    )
+
+    h3 = CandidateHypothesis(
+        name="Hidden Harmonic Base Excitation (H3)",
+        equation="a = -k*x + F_0*cos(omega*t)",
+        concept=UNIVERSAL_CONCEPTS["conservation_symmetry"],
+        parameters={"k": 9.87, "F_0": 0.08, "omega": 3.14},
+        simulator_fit_r2=0.941,
+        empirical_score_r2=0.620,
+        scientific_confidence=0.15,
+        evidence_state=EvidenceState.REJECTED,
+        candidate_library=["x", "cos(omega*t)"],
+        observed_variables=["x", "t"],
+        hidden_variables=["F_0"],
+        falsifiers=[
+            FalsificationCondition(
+                prediction_target="F_0",
+                expected_value=0.08,
+                tolerance=0.01,
+            )
+        ]
+    )
+
+    inquiry_engine.formulate_competing_hypotheses(inq.inquiry_id, [h1, h2, h3])
+
+    candidate_interventions = [
+        {
+            "name": "High-Amplitude Initial Displacement (θ0 = 1.2 rad)",
+            "description": "Excite deep turbulent regime where v² drag diverges maximally from linear drag.",
+            "cost": 1.0,
+            "risk": 0.1,
+            "params": {"amplitude": 1.2, "mass": 1.0, "velocity": 0.0},
+        },
+        {
+            "name": "Heavy Inertial Bob (Mass = 3.0 kg)",
+            "description": "Suppress air drag acceleration relative to gravitational restoring force.",
+            "cost": 1.5,
+            "risk": 0.2,
+            "params": {"amplitude": 0.5, "mass": 3.0, "velocity": 0.0},
+        },
+        {
+            "name": "Vacuum Chamber Evacuation (P = 0.01 atm)",
+            "description": "Decisively eliminate atmospheric fluid resistance to test base excitation.",
+            "cost": 4.0,
+            "risk": 0.5,
+            "params": {"amplitude": 0.5, "mass": 1.0, "velocity": 0.0},
+        },
+    ]
+
+    inquiry_engine.design_discriminating_experiments(inq.inquiry_id, candidate_interventions)
+
+
+_seed_canonical_inquiries()
+
 
 
 class SimRunRequest(BaseModel):
@@ -601,34 +743,200 @@ def evaluate_collective_emergence(
 
 
 # ---------------------------------------------------------------------------
-# Phases 9 & 10: Scientific Civilization Routes (CHIMERA v1.0)
+# Scientific Agency, Inquiry Lifecycle & Reality-Check Routes (CHIMERA v8.0)
 # ---------------------------------------------------------------------------
 
-@app.post("/api/v1/civilization/simulate")
-def simulate_scientific_civilization(
-    generations: int = 5,
-    num_observers: int = 5,
-    ground_truth_k: float = 3.0,
+class CreateInquiryRequest(BaseModel):
+    title: str
+    question: str
+    domain: str = "Physics"
+    anomaly_class: str = "MODEL_INCOMPLETE"
+    anomaly_description: str
+    observed_deviation: float = 3.0
+    baseline_expectation: str = "Linear / standard model prediction"
+    observed_value: str = "Anomalous nonlinear observation"
+    mundane_explanations: List[str] = Field(default_factory=list)
+    radical_explanations: List[str] = Field(default_factory=list)
+
+
+class RunExperimentRequest(BaseModel):
+    experiment_id: str
+    measured_outcome: float
+    noise_sigma: float = 0.05
+
+
+class MeasureRequest(BaseModel):
+    t: List[float]
+    x_true: List[float]
+    instrument_id: str = "LAB-ROT-ENC-04"
+    sensor_type: str = "Optical Interferometer"
+    noise_sigma: float = 0.02
+    quantization_bits: Optional[int] = 14
+    bias_offset: float = 0.0
+    calibration_uncertainty: float = 0.005
+
+
+@app.get("/api/v1/inquiry/list")
+def list_inquiries():
+    """List all active and archived scientific inquiries with epistemic state."""
+    inquiries = inquiry_engine.list_inquiries()
+    return [inq.model_dump() for inq in inquiries]
+
+
+@app.get("/api/v1/inquiry/concepts")
+def get_universal_concepts():
+    """Retrieve the library of universal scientific conceptual abstractions."""
+    return {k: c.model_dump() for k, c in UNIVERSAL_CONCEPTS.items()}
+
+
+@app.get("/api/v1/inquiry/{inquiry_id}")
+def get_inquiry_detail(inquiry_id: str):
+    """Retrieve full details for a scientific inquiry including world model and competing hypotheses."""
+    inquiry = inquiry_engine.get_inquiry(inquiry_id)
+    if not inquiry:
+        raise HTTPException(status_code=404, detail=f"Inquiry {inquiry_id} not found")
+    return inquiry.model_dump()
+
+
+@app.post("/api/v1/inquiry/create")
+def create_inquiry(req: CreateInquiryRequest):
+    """Instantiate a new scientific inquiry from an observed anomaly."""
+    try:
+        ac = AnomalyClass(req.anomaly_class)
+    except ValueError:
+        ac = AnomalyClass.MODEL_INCOMPLETE
+
+    anomaly = AnomalyRecord(
+        domain=req.domain,
+        anomaly_class=ac,
+        description=req.anomaly_description,
+        observed_deviation=req.observed_deviation,
+        baseline_expectation=req.baseline_expectation,
+        observed_value=req.observed_value,
+        mundane_explanations=req.mundane_explanations or ["Instrument sensor noise", "Boundary disturbance"],
+        radical_explanations=req.radical_explanations or ["Novel physical mechanism / non-linear regime"],
+    )
+
+    inquiry = inquiry_engine.create_inquiry_from_anomaly(
+        title=req.title,
+        question=req.question,
+        domain=req.domain,
+        anomaly=anomaly,
+    )
+    return inquiry.model_dump()
+
+
+@app.post("/api/v1/inquiry/{inquiry_id}/discriminate")
+def generate_discriminating_experiments(
+    inquiry_id: str,
+    candidate_interventions: Optional[List[Dict[str, Any]]] = None,
 ):
-    """Simulate an in-world scientific civilization conducting nested experiments and peer review."""
-    engine = ScientificCivilizationEngine(seed=42, num_observers=num_observers)
-    sim_result = engine.run_civilization(generations=generations, ground_truth_k=ground_truth_k)
-    audit = civilization_archivist.audit_civilization(sim_result)
-    
+    """Compute optimal discriminating experiments maximizing expected information gain."""
+    inquiry = inquiry_engine.get_inquiry(inquiry_id)
+    if not inquiry:
+        raise HTTPException(status_code=404, detail=f"Inquiry {inquiry_id} not found")
+
+    interventions = candidate_interventions or [
+        {
+            "name": "High-Amplitude Perturbation",
+            "description": "Probe regime where nonlinear damping dominates restoring force.",
+            "cost": 1.0,
+            "risk": 0.1,
+            "params": {"amplitude": 1.5, "mass": 1.0, "velocity": 0.0},
+        },
+        {
+            "name": "Heavy Inertial Load",
+            "description": "Vary mass by factor of 3 to decouple drag from gravitational restitution.",
+            "cost": 1.5,
+            "risk": 0.2,
+            "params": {"amplitude": 0.5, "mass": 3.0, "velocity": 0.0},
+        },
+        {
+            "name": "Extreme Velocity Injection",
+            "description": "High kinetic energy initial impulse to evaluate asymptotic drag limit.",
+            "cost": 2.5,
+            "risk": 0.4,
+            "params": {"amplitude": 0.2, "mass": 1.0, "velocity": 4.0},
+        },
+    ]
+
+    experiments = inquiry_engine.design_discriminating_experiments(inquiry_id, interventions)
+    return [e.model_dump() for e in experiments]
+
+
+@app.post("/api/v1/inquiry/{inquiry_id}/run-experiment")
+def execute_inquiry_experiment(inquiry_id: str, req: RunExperimentRequest):
+    """Execute an experiment intervention, perform Bayesian belief update, and apply epistemic discipline."""
+    try:
+        updated_inquiry = inquiry_engine.execute_experiment(
+            inquiry_id=inquiry_id,
+            experiment_id=req.experiment_id,
+            measured_outcome=req.measured_outcome,
+            noise_sigma=req.noise_sigma,
+        )
+        return updated_inquiry.model_dump()
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+@app.get("/api/v1/observatory/observations/real")
+def get_real_world_observations():
+    """Retrieve authoritative real-world empirical datasets for reality checks."""
+    pendulum = get_real_pendulum_laboratory_dataset()
+    chemistry = get_real_chemical_kinetics_dataset()
+    astronomy = get_real_orbital_astrometry_dataset()
+
     return {
-        "civilization_id": sim_result.civilization_id,
-        "total_generations": sim_result.total_generations,
-        "active_observers": len(sim_result.observers),
-        "paradigm_count": sim_result.paradigm_count,
-        "meta_accuracy": sim_result.accuracy_vs_ground_truth,
-        "archivist_audit": audit.model_dump(),
-        "accepted_theories": [
-            t.model_dump() for t in sim_result.archived_theories
-            if t.status == "ACCEPTED_PARADIGM"
-        ],
+        "datasets": [
+            pendulum.model_dump(),
+            chemistry.model_dump(),
+            astronomy.model_dump(),
+        ]
     }
+
+
+@app.post("/api/v1/observatory/measure")
+def apply_measurement_model(req: MeasureRequest):
+    """Simulate instrument transfer function: y_measured = h(x_true, theta) + epsilon."""
+    inst = InstrumentMetadata(
+        instrument_id=req.instrument_id,
+        instrument_name="Configured Laboratory Sensor",
+        sensor_type=req.sensor_type,
+        noise_sigma=req.noise_sigma,
+        quantization_bits=req.quantization_bits,
+        bias_offset=req.bias_offset,
+        calibration_uncertainty=req.calibration_uncertainty,
+    )
+    model = MeasurementModel(inst)
+    t_arr = np.array(req.t)
+    x_arr = np.array(req.x_true)
+    
+    t_obs, y_obs, err = model.measure(t_arr, x_arr)
+
+    return {
+        "t": t_obs.tolist(),
+        "y_measured": y_obs.tolist(),
+        "y_error": err.tolist(),
+        "instrument": inst.model_dump(),
+    }
+
+
+@app.post("/api/v1/constitution/audit")
+def audit_hypothesis_constitutionally(
+    hypothesis: CandidateHypothesis,
+    domain: str = "Physics",
+    is_empirical: bool = False,
+):
+    """Perform Level 1, 2, and 3 Constitutional audit on a candidate hypothesis."""
+    result = constitutional_kernel.audit_hypothesis(
+        hypothesis=hypothesis,
+        domain=domain,
+        is_empirical_test=is_empirical,
+    )
+    return result.model_dump()
 
 
 if __name__ == "__main__":
     import uvicorn
     uvicorn.run(app, host="0.0.0.0", port=8000)
+

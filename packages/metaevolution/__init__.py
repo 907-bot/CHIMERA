@@ -4,6 +4,7 @@ from packages.metaevolution.models import KernelCodeSpec, OptimizationBenchmarkR
 from packages.metaevolution.meta_compiler import MetaCompilerKernelOptimizer
 from packages.metaevolution.precision_controller import AdaptivePrecisionController
 from packages.metaevolution.verification_guard import BitwiseVerificationGuard
+from packages.metaevolution.constitutional_kernel import ConstitutionalKernel, ConstitutionalAuditResult
 
 __all__ = [
     "KernelCodeSpec",
@@ -12,4 +13,7 @@ __all__ = [
     "MetaCompilerKernelOptimizer",
     "AdaptivePrecisionController",
     "BitwiseVerificationGuard",
+    "ConstitutionalKernel",
+    "ConstitutionalAuditResult",
 ]
+

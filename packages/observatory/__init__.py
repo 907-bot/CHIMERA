@@ -11,6 +11,15 @@ from packages.observatory.events import (
 )
 from packages.observatory.storage import ObservatoryStorageEngine
 from packages.observatory.features import FeatureExtractor, ObservationMask, BlindObservation
+from packages.observatory.observation_layer import (
+    InstrumentMetadata,
+    FormalObservation,
+    MeasurementModel,
+    create_formal_observation,
+    get_real_pendulum_laboratory_dataset,
+    get_real_chemical_kinetics_dataset,
+    get_real_orbital_astrometry_dataset,
+)
 
 __all__ = [
     "SimEvent",
@@ -24,4 +33,12 @@ __all__ = [
     "FeatureExtractor",
     "ObservationMask",
     "BlindObservation",
+    "InstrumentMetadata",
+    "FormalObservation",
+    "MeasurementModel",
+    "create_formal_observation",
+    "get_real_pendulum_laboratory_dataset",
+    "get_real_chemical_kinetics_dataset",
+    "get_real_orbital_astrometry_dataset",
 ]
+

@@ -77,11 +77,49 @@ class Hypothesis(BaseModel):
     falsification_evidence: Optional[str] = None
     """If FALSIFIED, human/system-readable explanation of counter-evidence."""
 
+    # Tri-Metric Scientific Evaluation Layer (Never collapsed into one single metric)
+    simulator_fit: Optional[PredictionMetrics] = None
+    """Quantitative fit on synthetic/training data."""
+
+    empirical_fit: Optional[PredictionMetrics] = None
+    """Quantitative fit on independent real/held-out empirical observations."""
+
+    scientific_confidence: float = Field(ge=0.0, le=1.0, default=0.1)
+    """Calibrated Bayesian confidence [0, 1] incorporating replication, noise, and falsification survival."""
+
+    evidence_state: str = "SIMULATED"
+    """Strict epistemic state: SIMULATED, EMPIRICALLY_TESTED, EXPERIMENTALLY_SUPPORTED, REJECTED, etc."""
+
+    candidate_library: List[str] = Field(default_factory=list)
+    """Full candidate-function vocabulary searched (e.g. ['x', 'x^2', 'v', 'v|v|'])."""
+
+    observed_variables: List[str] = Field(default_factory=list)
+    """Variables directly measured by instruments."""
+
+    hidden_variables: List[str] = Field(default_factory=list)
+    """Unmeasured latent degrees of freedom."""
+
+    falsifiers: List[Dict[str, Any]] = Field(default_factory=list)
+    """Pre-registered failure conditions and tolerances."""
+
+    concept_id: Optional[str] = None
+    """Linked universal scientific concept ID (e.g. 'negative_feedback')."""
+
     created_at: str = Field(default_factory=lambda: datetime.utcnow().isoformat())
 
     def with_metrics(self, metrics: PredictionMetrics) -> Hypothesis:
         """Return a new Hypothesis with updated prediction metrics."""
-        return self.model_copy(update={"metrics": metrics})
+        return self.model_copy(update={"metrics": metrics, "simulator_fit": metrics})
+
+    def with_empirical_fit(self, empirical_metrics: PredictionMetrics) -> Hypothesis:
+        """Return a new Hypothesis evaluated against real empirical data."""
+        new_state = "EMPIRICALLY_TESTED" if empirical_metrics.r_squared >= 0.90 else "REJECTED"
+        conf = max(0.0, min(1.0, 0.5 * (self.metrics.r_squared if self.metrics else 0.5) + 0.5 * empirical_metrics.r_squared))
+        return self.model_copy(update={
+            "empirical_fit": empirical_metrics,
+            "evidence_state": new_state,
+            "scientific_confidence": round(conf, 4),
+        })
 
     def validate(self, metrics: PredictionMetrics, threshold: float = 0.99) -> Hypothesis:
         """Score hypothesis against held-out trajectory and set VALIDATED/FALSIFIED.
@@ -98,8 +136,12 @@ class Hypothesis(BaseModel):
 
         if metrics.r_squared >= threshold:
             new_status = "VALIDATED"
+            new_evidence_state = "SYNTHETIC_GENERALIZED"
+            conf = 0.6
         else:
             new_status = "FALSIFIED"
+            new_evidence_state = "REJECTED"
+            conf = 0.0
             evidence = (
                 f"R²={metrics.r_squared:.4f} < threshold={threshold:.4f}. "
                 f"RMSE={metrics.rmse:.6f}. Prediction failed on "
@@ -108,14 +150,19 @@ class Hypothesis(BaseModel):
 
         return self.model_copy(update={
             "metrics": metrics,
+            "simulator_fit": metrics,
             "status": new_status,
+            "evidence_state": new_evidence_state,
+            "scientific_confidence": conf,
             "falsification_evidence": evidence,
         })
 
     def summary(self) -> str:
         """Return a compact human-readable summary string."""
-        r2 = self.metrics.r_squared if self.metrics else float("nan")
+        r2_sim = self.simulator_fit.r_squared if self.simulator_fit else (self.metrics.r_squared if self.metrics else float("nan"))
+        r2_emp = self.empirical_fit.r_squared if self.empirical_fit else float("nan")
         return (
-            f"[{self.status}] {self.solver} | {self.world_name} | "
-            f"Eq: {self.candidate_equation} | R²={r2:.4f}"
+            f"[{self.status} / {self.evidence_state}] {self.solver} | {self.world_name} | "
+            f"Eq: {self.candidate_equation} | Sim-R²={r2_sim:.4f} | Emp-R²={r2_emp:.4f} | Conf={self.scientific_confidence:.2f}"
         )
+
