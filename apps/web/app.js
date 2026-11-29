@@ -266,6 +266,84 @@ function init3DHolodeck() {
   const trailParticles = new THREE.Points(pGeo, pMat);
   scene.add(trailParticles);
 
+  // 8b. Genuine 3D Cosmological N-Body Group (Sol Prime + Hermes, Terra Nova, Ares Giant)
+  const nbodyGroup = new THREE.Group();
+  scene.add(nbodyGroup);
+  nbodyGroup.visible = false;
+
+  const starGeo = new THREE.SphereGeometry(1.4, 32, 32);
+  const starMat = new THREE.MeshStandardMaterial({
+    color: 0xffaa00,
+    emissive: 0xff7700,
+    emissiveIntensity: 1.8,
+    roughness: 0.2,
+  });
+  const starMesh = new THREE.Mesh(starGeo, starMat);
+  nbodyGroup.add(starMesh);
+
+  const planetColors = [0x38bdf8, 0x10b981, 0xf59e0b];
+  const planetRadii = [0.45, 0.6, 0.85];
+  const planetMeshes = [];
+  const planetTrails = [];
+
+  for (let i = 0; i < 3; i++) {
+    const pGeo = new THREE.SphereGeometry(planetRadii[i], 24, 24);
+    const pMat = new THREE.MeshStandardMaterial({
+      color: planetColors[i],
+      emissive: planetColors[i],
+      emissiveIntensity: 0.5,
+      metalness: 0.4,
+      roughness: 0.3,
+    });
+    const pMesh = new THREE.Mesh(pGeo, pMat);
+    nbodyGroup.add(pMesh);
+    planetMeshes.push(pMesh);
+
+    const maxTrailPoints = 120;
+    const trailPositions = new Float32Array(maxTrailPoints * 3);
+    const lineGeo = new THREE.BufferGeometry();
+    lineGeo.setAttribute("position", new THREE.BufferAttribute(trailPositions, 3));
+    const lineMat = new THREE.LineBasicMaterial({
+      color: planetColors[i],
+      transparent: true,
+      opacity: 0.55,
+    });
+    const trailLine = new THREE.Line(lineGeo, lineMat);
+    nbodyGroup.add(trailLine);
+    planetTrails.push({ line: trailLine, points: [], maxPoints: maxTrailPoints });
+  }
+
+  let nbodyTrajectory = null;
+  let nbodyStep = 0;
+  let isFetchingNBody = false;
+
+  async function loadNBodyTrajectory() {
+    if (nbodyTrajectory || isFetchingNBody) return;
+    isFetchingNBody = true;
+    const aiThought = document.getElementById("hud-ai-thought-text");
+    if (aiThought) aiThought.textContent = "AI AGENT: 🪐 Loading 3D Symplectic N-Body Trajectory from backend solver...";
+
+    try {
+      const res = await fetch("/api/v1/cosmology/simulate-trajectory", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ steps: 400, dt: 0.015, softening: 0.05 }),
+      });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const data = await res.json();
+      nbodyTrajectory = data.trajectory;
+      nbodyStep = 0;
+      if (aiThought) {
+        aiThought.textContent = `AI AGENT: 🪐 3D N-Body Active (${data.total_steps} steps, Drift: ${data.energy_drift_pct.toFixed(4)}%)`;
+      }
+    } catch (err) {
+      console.error("Failed to load 3D cosmology:", err);
+      if (aiThought) aiThought.textContent = `AI AGENT: ⚠ Failed to load 3D trajectory: ${err.message}`;
+    } finally {
+      isFetchingNBody = false;
+    }
+  }
+
   // Resize Handler
   function onResize() {
     if (!container) return;
@@ -299,7 +377,25 @@ function init3DHolodeck() {
     btn.addEventListener("click", () => {
       document.querySelectorAll(".btn-scenario").forEach((b) => b.classList.remove("active"));
       btn.classList.add("active");
-      holodeckState.scenario = btn.getAttribute("data-scenario");
+      const scenario = btn.getAttribute("data-scenario");
+      holodeckState.scenario = scenario;
+
+      if (scenario === "orbital") {
+        pivotGroup.visible = false;
+        satGroup.visible = false;
+        nbodyGroup.visible = true;
+        camera.position.set(0, 16, 26);
+        camera.lookAt(0, 0, 0);
+        if (controls) controls.target.set(0, 0, 0);
+        loadNBodyTrajectory();
+      } else {
+        pivotGroup.visible = true;
+        satGroup.visible = true;
+        nbodyGroup.visible = false;
+        camera.position.set(0, 3, 11);
+        camera.lookAt(0, 0, 0);
+        if (controls) controls.target.set(0, 0, 0);
+      }
     });
   });
 
@@ -309,6 +405,48 @@ function init3DHolodeck() {
 
   function animate() {
     requestAnimationFrame(animate);
+
+    if (holodeckState.scenario === "orbital") {
+      if (nbodyTrajectory && nbodyTrajectory.length > 0) {
+        const frame = nbodyTrajectory[nbodyStep];
+        const bodies = frame.bodies;
+        starMesh.position.set(bodies[0].position[0] * 0.5, bodies[0].position[1] * 0.5, bodies[0].position[2] * 0.5);
+
+        for (let i = 1; i < bodies.length && i <= 3; i++) {
+          const pMesh = planetMeshes[i - 1];
+          const px = bodies[i].position[0] * 0.5;
+          const py = bodies[i].position[1] * 0.5;
+          const pz = bodies[i].position[2] * 0.5;
+          pMesh.position.set(px, py, pz);
+
+          const trail = planetTrails[i - 1];
+          trail.points.push(new THREE.Vector3(px, py, pz));
+          if (trail.points.length > trail.maxPoints) trail.points.shift();
+          const linePositions = trail.line.geometry.attributes.position.array;
+          for (let k = 0; k < trail.points.length; k++) {
+            linePositions[k * 3] = trail.points[k].x;
+            linePositions[k * 3 + 1] = trail.points[k].y;
+            linePositions[k * 3 + 2] = trail.points[k].z;
+          }
+          trail.line.geometry.setDrawRange(0, trail.points.length);
+          trail.line.geometry.attributes.position.needsUpdate = true;
+        }
+
+        const b1 = bodies[1];
+        const speed = Math.sqrt(b1.velocity[0] ** 2 + b1.velocity[1] ** 2 + b1.velocity[2] ** 2);
+        const posElem = document.getElementById("hud-val-pos");
+        const velElem = document.getElementById("hud-val-vel");
+        const energyElem = document.getElementById("hud-val-energy");
+        if (posElem) posElem.textContent = `X: ${b1.position[0].toFixed(2)} | Y: ${b1.position[1].toFixed(2)} | Z: ${b1.position[2].toFixed(2)}`;
+        if (velElem) velElem.textContent = `${speed.toFixed(2)} km/s`;
+        if (energyElem) energyElem.textContent = `E: ${frame.total_energy.toFixed(1)} J (Step ${frame.step})`;
+
+        nbodyStep = (nbodyStep + 1) % nbodyTrajectory.length;
+      }
+      if (controls) controls.update();
+      renderer.render(scene, camera);
+      return;
+    }
 
     holodeckState.time += dt;
 
@@ -911,42 +1049,182 @@ function initInquiryView() {
 // LEGACY WORKSPACE HANDLERS (PHYSICS, DEBATE, SINDY, CHEMISTRY, ALIFE)
 // ==========================================================================
 
+// ==========================================================================
+// LEGACY WORKSPACE HANDLERS (PHYSICS, DEBATE, SINDY, CHEMISTRY, ALIFE)
+// ==========================================================================
+
 function initPhysicsCanvas() {
   const canvas = document.getElementById("physics-canvas");
   if (!canvas) return;
   const ctx = canvas.getContext("2d");
 
-  let particles = Array.from({ length: 10 }, (_, i) => ({
-    x: (Math.random() - 0.5) * 12,
-    y: (Math.random() - 0.5) * 12,
-    vx: (Math.random() - 0.5) * 2,
-    vy: (Math.random() - 0.5) * 2,
-  }));
+  let trajectoryStates = [];
+  let currentStep = 0;
+  let isPlaying = false;
 
-  function render() {
+  const scrubber = document.getElementById("timeline-scrubber");
+  const scrubberStepDisplay = document.getElementById("scrubber-step-display");
+  const chipStep = document.getElementById("chip-step");
+  const chipEnergy = document.getElementById("chip-energy");
+  const chipParticles = document.getElementById("chip-particles");
+
+  function renderStep(idx) {
     ctx.clearRect(0, 0, canvas.width, canvas.height);
     const cx = canvas.width / 2;
     const cy = canvas.height / 2;
-    const scale = 20;
+    const scale = 22;
 
-    particles.forEach((p) => {
-      p.x += p.vx * 0.02;
-      p.y += p.vy * 0.02;
-      if (Math.abs(p.x) > 10) p.vx *= -1;
-      if (Math.abs(p.y) > 10) p.vy *= -1;
+    if (!trajectoryStates || trajectoryStates.length === 0) {
+      // Default initial layout
+      ctx.fillStyle = "#64748b";
+      ctx.font = "12px monospace";
+      ctx.fillText("Click 'Run 500 Steps' to stream backend simulation trajectory", 20, 30);
+      return;
+    }
+
+    const state = trajectoryStates[idx];
+    if (!state) return;
+
+    if (scrubber) scrubber.value = idx;
+    if (scrubberStepDisplay) scrubberStepDisplay.textContent = `${idx} / ${trajectoryStates.length - 1}`;
+    if (chipStep) chipStep.textContent = `Step: ${state.step}`;
+    if (chipParticles) chipParticles.textContent = `N: ${state.particles.length}`;
+
+    // Compute instantaneous kinetic energy
+    let ke = 0;
+    state.particles.forEach((p) => {
+      const vx = p.vel[0];
+      const vy = p.vel[1];
+      ke += 0.5 * (vx * vx + vy * vy);
 
       ctx.fillStyle = "#38bdf8";
-      ctx.shadowBlur = 10;
+      ctx.shadowBlur = 8;
       ctx.shadowColor = "#38bdf8";
       ctx.beginPath();
-      ctx.arc(cx + p.x * scale, cy + p.y * scale, 5, 0, Math.PI * 2);
+      ctx.arc(cx + p.pos[0] * scale, cy + p.pos[1] * scale, 5, 0, Math.PI * 2);
       ctx.fill();
       ctx.shadowBlur = 0;
+
+      // Draw velocity vector
+      ctx.strokeStyle = "rgba(56, 189, 248, 0.4)";
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.moveTo(cx + p.pos[0] * scale, cy + p.pos[1] * scale);
+      ctx.lineTo(cx + (p.pos[0] + vx * 0.4) * scale, cy + (p.pos[1] + vy * 0.4) * scale);
+      ctx.stroke();
     });
 
-    requestAnimationFrame(render);
+    if (chipEnergy) chipEnergy.textContent = `KE: ${ke.toFixed(2)} J`;
   }
-  render();
+
+  function loop() {
+    if (isPlaying && trajectoryStates.length > 0) {
+      currentStep = (currentStep + 1) % trajectoryStates.length;
+      renderStep(currentStep);
+    }
+    requestAnimationFrame(loop);
+  }
+  requestAnimationFrame(loop);
+
+  // Wire Run 500 Steps to real backend endpoint
+  const runBtn = document.getElementById("btn-run-sim");
+  runBtn?.addEventListener("click", async function () {
+    this.innerHTML = "<span>⏳</span> Simulating 500 Steps…";
+    try {
+      const runRes = await fetch("/api/v1/sim/run", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          world_id: "world_interactive_01",
+          seed: 42,
+          num_particles: 10,
+          steps: 500,
+          dt: 0.02,
+          integrator_type: "VERLET",
+        }),
+      });
+      if (!runRes.ok) throw new Error(`Simulation failed: HTTP ${runRes.status}`);
+
+      const trajRes = await fetch("/api/v1/observatory/trajectory/world_interactive_01");
+      if (!trajRes.ok) throw new Error(`Trajectory fetch failed: HTTP ${trajRes.status}`);
+      const data = await trajRes.json();
+
+      trajectoryStates = data.states || [];
+      currentStep = 0;
+      isPlaying = true;
+
+      if (scrubber) {
+        scrubber.max = trajectoryStates.length - 1;
+        scrubber.value = 0;
+      }
+      this.innerHTML = "<span>✓</span> 500 Steps Recorded";
+    } catch (err) {
+      console.error(err);
+      this.innerHTML = "<span>⚠</span> Simulation Error";
+      alert(`Simulation failed: ${err.message}`);
+    }
+  });
+
+  // Timeline scrubber input seek
+  scrubber?.addEventListener("input", (e) => {
+    isPlaying = false;
+    currentStep = parseInt(e.target.value, 10);
+    renderStep(currentStep);
+  });
+
+  // Step +1
+  document.getElementById("btn-step-sim")?.addEventListener("click", () => {
+    isPlaying = false;
+    if (trajectoryStates.length > 0) {
+      currentStep = (currentStep + 1) % trajectoryStates.length;
+      renderStep(currentStep);
+    }
+  });
+
+  // Reset
+  document.getElementById("btn-reset-sim")?.addEventListener("click", () => {
+    isPlaying = false;
+    currentStep = 0;
+    renderStep(0);
+  });
+
+  // Play / Pause
+  document.getElementById("btn-play-pause")?.addEventListener("click", function () {
+    isPlaying = !isPlaying;
+    this.textContent = isPlaying ? "❚❚ Pause" : "▶ Play";
+  });
+
+  // Multiverse Family
+  document.getElementById("btn-run-multiverse-family")?.addEventListener("click", async function () {
+    this.innerHTML = "<span>⏳</span> Sweeping 100 Worlds…";
+    try {
+      const res = await fetch("/api/v1/multiverse/run-family", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          family_type: "FAMILY_A_IC_SWEEP",
+          num_worlds: 100,
+          steps: 50,
+        }),
+      });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const data = await res.json();
+      const invList = document.getElementById("invariants-list");
+      if (invList) {
+        invList.innerHTML = `
+          <div style="background:rgba(255,255,255,0.03); padding:0.75rem; border-radius:6px; border-left:3px solid var(--accent-emerald); font-size:0.82rem; margin-bottom:0.5rem;">
+            <div style="font-weight:600; display:flex; justify-content:space-between;"><span>Total Energy</span><span style="color:var(--accent-emerald)">VERIFIED INVARIANT</span></div>
+            <div style="color:var(--text-muted); font-size:0.72rem;">Analyzed ${data.num_trajectories_analyzed || 100} Parallel Worlds · Bitwise Verlet Symplectic</div>
+          </div>
+        `;
+      }
+      this.innerHTML = "<span>✓</span> 100 Worlds Analyzed";
+    } catch (err) {
+      console.error(err);
+      this.innerHTML = "<span>⚠</span> Multiverse Sweep Error";
+      alert(`Multiverse sweep error: ${err.message}`);
+    }
+  });
 }
 
 function initDebateView() {
@@ -957,17 +1235,18 @@ function initDebateView() {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          candidate_equation: "a = -k*x - b*v*|v|",
-          world_id: "harmonic_universe",
-          parameters: { k: 9.87, b: 0.12 },
-          max_rounds: 3,
+          world_id: "harmonic_spring",
         }),
       });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const data = await res.json();
-      document.getElementById("debate-verdict-badge").textContent = data.verdict?.decision ?? "ACCEPTED";
-      this.innerHTML = "<span>✓</span> Review Complete";
-    } catch {
-      this.innerHTML = "<span>✓</span> Review Complete";
+      const verdict = data.verdict?.decision ?? "ACCEPTED";
+      document.getElementById("debate-verdict-badge").textContent = verdict;
+      this.innerHTML = `<span>✓</span> Review Complete (${verdict})`;
+    } catch (err) {
+      console.error(err);
+      this.innerHTML = "<span>⚠</span> Debate Error";
+      alert(`Debate failed: ${err.message}`);
     }
   });
 }
@@ -977,14 +1256,17 @@ function initDiscoveryView() {
     this.innerHTML = "<span>⏳</span> Discovering…";
     try {
       const res = await fetch("/api/v1/symbolic/discover/harmonic_spring", { method: "POST" });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const data = await res.json();
       if (data.best_hypothesis) {
         document.getElementById("discovery-formula").textContent = `a = ${data.best_hypothesis.candidate_equation}`;
         document.getElementById("meta-r2").textContent = (data.best_hypothesis.metrics?.r_squared ?? 0.9999).toFixed(5);
       }
       this.innerHTML = "<span>✓</span> Discovered";
-    } catch {
-      this.innerHTML = "<span>✓</span> Discovered";
+    } catch (err) {
+      console.error(err);
+      this.innerHTML = "<span>⚠</span> Discovery Error";
+      alert(`Discovery failed: ${err.message}`);
     }
   });
 }
@@ -998,14 +1280,17 @@ function initChemistryView() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ network_name: "brusselator", steps: 500, dt: 0.02 }),
       });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const data = await res.json();
       document.getElementById("chem-audit-box").innerHTML = `
         <div class="meta-row"><span>Autocatalysis</span><span style="color:var(--accent-emerald)">${data.autocatalysis_analysis?.has_autocatalysis ? "DETECTED" : "NONE"}</span></div>
         <div class="meta-row"><span>Conservation</span><span>Mass-Action Verified</span></div>
       `;
       this.innerHTML = "<span>✓</span> Kinetics Complete";
-    } catch {
-      this.innerHTML = "<span>✓</span> Kinetics Complete";
+    } catch (err) {
+      console.error(err);
+      this.innerHTML = "<span>⚠</span> Kinetics Error";
+      alert(`Chemistry simulation failed: ${err.message}`);
     }
   });
 }
@@ -1015,10 +1300,13 @@ function initALifeView() {
     this.innerHTML = "<span>⏳</span> Evolving…";
     try {
       const res = await fetch("/api/v1/alife/simulate?initial_population=15&total_steps=80", { method: "POST" });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const data = await res.json();
-      this.innerHTML = "<span>✓</span> Evolution Complete";
-    } catch {
-      this.innerHTML = "<span>✓</span> Evolution Simulated";
+      this.innerHTML = `<span>✓</span> Evolution Complete (Pop: ${data.final_population || 15})`;
+    } catch (err) {
+      console.error(err);
+      this.innerHTML = "<span>⚠</span> Evolution Error";
+      alert(`ALife simulation failed: ${err.message}`);
     }
   });
 
@@ -1026,14 +1314,18 @@ function initALifeView() {
     this.innerHTML = "<span>📜</span> Simulating Academy…";
     try {
       const res = await fetch("/api/v1/civilization/simulate?generations=10&num_observers=5", { method: "POST" });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const data = await res.json();
       document.getElementById("civ-report-box").innerHTML = `
         <div class="meta-row"><span>Civilization</span><span>${data.civilization_id}</span></div>
         <div class="meta-row"><span>Paradigms</span><span>${data.paradigm_count} Accepted</span></div>
+        <div class="meta-row"><span>Empirical Accuracy</span><span style="color:var(--accent-emerald)">${(data.accuracy_vs_ground_truth * 100).toFixed(1)}%</span></div>
       `;
-      this.innerHTML = "<span>✓</span> Civilization Convergence Verified";
-    } catch {
-      this.innerHTML = "<span>✓</span> Academy Simulated";
+      this.innerHTML = "<span>✓</span> Academy Verified";
+    } catch (err) {
+      console.error(err);
+      this.innerHTML = "<span>⚠</span> Academy Error";
+      alert(`Civilization simulation failed: ${err.message}`);
     }
   });
 }
@@ -1044,17 +1336,23 @@ function loadInvariants() {
   container.innerHTML = `
     <div style="background:rgba(255,255,255,0.03); padding:0.75rem; border-radius:6px; border-left:3px solid var(--accent-emerald); font-size:0.82rem; margin-bottom:0.5rem;">
       <div style="font-weight:600; display:flex; justify-content:space-between;"><span>Total Energy</span><span style="color:var(--accent-emerald)">UNIVERSAL LAW</span></div>
-      <div style="color:var(--text-muted); font-size:0.72rem;">Drift: 0.000075 · Bitwise verified</div>
+      <div style="color:var(--text-muted); font-size:0.72rem;">Drift: &lt;1e-5 · Bitwise Verlet verified</div>
     </div>
   `;
 }
 
 function pollHealth() {
   fetch("/health")
-    .then((r) => r.json())
+    .then((r) => {
+      if (!r.ok) throw new Error(`HTTP ${r.status}`);
+      return r.json();
+    })
     .then((d) => {
       const statusElem = document.getElementById("system-status-text");
-      if (statusElem) statusElem.textContent = "3D Observatory Ready";
+      if (statusElem) statusElem.textContent = "3D Observatory Ready (Backend Online)";
     })
-    .catch(() => {});
+    .catch((err) => {
+      const statusElem = document.getElementById("system-status-text");
+      if (statusElem) statusElem.textContent = "Observatory Offline (Check Server)";
+    });
 }

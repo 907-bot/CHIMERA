@@ -106,6 +106,10 @@ class ObservatoryStorageEngine:
 
     def store_trajectory(self, history: List[WorldState]):
         """Batch store a trajectory sequence of WorldState snapshots into DuckDB/SQLite."""
+        if not history:
+            return
+        w_id = history[0].world_id
+        self.conn.execute("DELETE FROM particle_snapshots WHERE world_id = ?", (w_id,))
         rows = []
         for state in history:
             for p in state.particles:

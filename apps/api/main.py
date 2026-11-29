@@ -56,6 +56,8 @@ from packages.intelligence.agent import SocialScientistAgent
 from packages.civilization.models import CivilizationSimulationResult
 from packages.civilization.civilization import ScientificCivilizationEngine
 from packages.civilization.agent import CivilizationArchivistAgent
+from packages.cosmology.models import CelestialBody, CosmologicalWorldConfig
+from packages.cosmology.nbody_cosmology import NBodyCosmologyEngine
 from packages.inquiry.models import (
     Inquiry,
     AnomalyRecord,
@@ -84,9 +86,16 @@ app = FastAPI(
 )
 
 
-# Global service instances
-storage = ObservatoryStorageEngine(":memory:")
-hypothesis_registry = HypothesisRegistry(":memory:")
+# Global service instances with durable file-backed persistence
+storage_path = os.getenv("CHIMERA_STORAGE_PATH", "data/observatory.duckdb")
+registry_path = os.getenv("CHIMERA_REGISTRY_PATH", "data/registry.db")
+if storage_path != ":memory:":
+    os.makedirs(os.path.dirname(storage_path), exist_ok=True)
+if registry_path != ":memory:":
+    os.makedirs(os.path.dirname(registry_path), exist_ok=True)
+
+storage = ObservatoryStorageEngine(storage_path)
+hypothesis_registry = HypothesisRegistry(registry_path)
 discovery_engine = DiscoveryEngine(registry=hypothesis_registry)
 hypothesis_graph = HypothesisGraph()
 debate_engine = DebateEngine(graph=hypothesis_graph)
@@ -314,7 +323,7 @@ def get_trajectory(
     """Query trajectory frame slices from DuckDB columnar storage."""
     states = storage.query_trajectory_slice(world_id, start_step=start_step, end_step=end_step)
     if not states:
-        raise HTTPException(status_code=44, detail=f"No trajectory records found for world {world_id}")
+        raise HTTPException(status_code=404, detail=f"No trajectory records found for world {world_id}")
 
     return {
         "world_id": world_id,
@@ -500,6 +509,20 @@ def list_hypotheses(world_name: str, status: Optional[str] = None):
 # Phase 4: Adversarial Scientific Society Routes (CHIMERA v0.3)
 # ---------------------------------------------------------------------------
 
+class ConductDebateRequest(BaseModel):
+    candidate_equation: Optional[str] = "a = -k*x - b*v*|v|"
+    world_id: Optional[str] = "harmonic_spring"
+    parameters: Optional[Dict[str, float]] = None
+    max_rounds: Optional[int] = 3
+
+
+@app.post("/api/v1/debate/conduct")
+def conduct_debate(req: Optional[ConductDebateRequest] = None):
+    """Conduct debate on a specified or benchmark hypothesis."""
+    world = req.world_id if req and req.world_id in ALL_BENCHMARKS else "harmonic_spring"
+    return run_full_debate(world)
+
+
 @app.post("/api/v1/debate/{world_name}")
 def run_full_debate(world_name: str):
     """Run full adversarial debate pipeline on the best discovered hypothesis.
@@ -621,7 +644,7 @@ def branch_checkpoint_timeline(
         }
         for w_id, traj in timelines.items()
     }
-    return {"parent_world_id": base_config.world_id, "timelines": summary}
+    return {"parent_world_id": req.base_config.world_id, "timelines": summary}
 
 
 # ---------------------------------------------------------------------------
@@ -640,27 +663,46 @@ def get_benchmark_network(network_name: str):
     return net.model_dump()
 
 
+class ChemistrySimulateRequest(BaseModel):
+    network_name: Optional[str] = "brusselator"
+    network: Optional[ReactionNetwork] = None
+    total_time: float = 40.0
+    dt: float = 0.01
+    steps: Optional[int] = None
+
+
 @app.post("/api/v1/chemistry/simulate")
-def simulate_reaction_network(
-    network: ReactionNetwork,
-    total_time: float = 40.0,
-    dt: float = 0.01,
-):
+def simulate_reaction_network(req: Optional[ChemistrySimulateRequest] = None):
     """Run deterministic mass-action kinetics simulation on a reaction network."""
-    solver = MassActionKineticsSolver(network)
-    sim_result = solver.simulate(total_time=total_time, dt=dt)
-    
-    # Run autocatalysis detector
-    detector = AutocatalysisDetector(network)
+    r = req or ChemistrySimulateRequest()
+    if r.network:
+        net = r.network
+    else:
+        name = r.network_name if r.network_name and r.network_name in BENCHMARK_NETWORKS else "brusselator"
+        net = BENCHMARK_NETWORKS[name]()
+
+    total_time = r.total_time
+    if r.steps and r.steps > 0:
+        total_time = r.steps * r.dt
+
+    solver = MassActionKineticsSolver(net)
+    sim_result = solver.simulate(total_time=total_time, dt=r.dt)
+
+    detector = AutocatalysisDetector(net)
     analysis = detector.analyze_trajectory(sim_result)
-    
+
     return {
-        "network_name": network.name,
+        "network_name": net.name,
+        "species": net.get_species_names(),
+        "species_names": net.get_species_names(),
         "time_points_count": len(sim_result.time_points),
-        "species_names": network.get_species_names(),
         "final_concentrations": {
             sp: sim_result.concentrations[sp][-1]
-            for sp in network.get_species_names()
+            for sp in net.get_species_names()
+        },
+        "concentrations_history": {
+            sp: sim_result.concentrations[sp]
+            for sp in net.get_species_names()
         },
         "autocatalysis_analysis": analysis.model_dump(),
     }
@@ -740,6 +782,108 @@ def evaluate_collective_emergence(
     
     report = social_scientist_agent.analyze_social_dynamics(sim_res)
     return report.model_dump()
+
+
+# ---------------------------------------------------------------------------
+# Phase 9: Scientific Civilization Routes (CHIMERA v1.0)
+# ---------------------------------------------------------------------------
+
+@app.post("/api/v1/civilization/simulate")
+def simulate_civilization(
+    generations: int = Query(default=10, ge=1, le=100),
+    num_observers: int = Query(default=5, ge=2, le=20),
+    ground_truth_k: float = Query(default=3.0),
+):
+    """Simulate an in-world scientific civilization over multiple generations."""
+    engine = ScientificCivilizationEngine(num_observers=num_observers)
+    result = engine.run_civilization(generations=generations, ground_truth_k=ground_truth_k)
+    return result.model_dump()
+
+
+# ---------------------------------------------------------------------------
+# Phase 13: 3D Symplectic Cosmological N-Body Routes (CHIMERA v5.0)
+# ---------------------------------------------------------------------------
+
+class SimulateCosmologyRequest(BaseModel):
+    steps: int = Field(default=300, ge=10, le=2000)
+    dt: float = Field(default=0.015, gt=0.0)
+    g_grav: float = Field(default=1.0, gt=0.0)
+    softening: float = Field(default=0.05, ge=0.0)
+    bodies: Optional[List[CelestialBody]] = None
+
+
+@app.post("/api/v1/cosmology/simulate-trajectory")
+def simulate_cosmology_trajectory(req: Optional[SimulateCosmologyRequest] = None):
+    """Run genuine 3D Symplectic N-Body simulation and return full 3D coordinates for WebGL."""
+    r = req or SimulateCosmologyRequest()
+    if not r.bodies:
+        r.bodies = [
+            CelestialBody(id="star", name="Sol Prime", mass=1200.0, radius=2.2, position=(0.0, 0.0, 0.0), velocity=(0.0, 0.0, 0.0)),
+            CelestialBody(id="planet_1", name="Hermes", mass=0.8, radius=0.6, position=(8.0, 0.0, 0.0), velocity=(0.0, 12.24, 0.0)),
+            CelestialBody(id="planet_2", name="Terra Nova", mass=2.5, radius=0.9, position=(16.0, 0.0, 0.0), velocity=(0.0, 8.66, 0.8)),
+            CelestialBody(id="planet_3", name="Ares Giant", mass=8.0, radius=1.3, position=(26.0, 0.0, 1.5), velocity=(0.0, 6.79, -0.6)),
+        ]
+
+    cfg = CosmologicalWorldConfig(
+        world_id="sol_system_3d",
+        g_grav=r.g_grav,
+        softening=r.softening,
+        dt=r.dt,
+        bodies=r.bodies,
+    )
+    engine = NBodyCosmologyEngine(cfg)
+    
+    current_bodies = r.bodies
+    trajectory = []
+    
+    for step in range(r.steps):
+        body_snapshots = [
+            {
+                "id": b.id,
+                "name": b.name,
+                "mass": b.mass,
+                "radius": b.radius,
+                "position": [round(b.position[0], 4), round(b.position[1], 4), round(b.position[2], 4)],
+                "velocity": [round(b.velocity[0], 4), round(b.velocity[1], 4), round(b.velocity[2], 4)],
+            }
+            for b in current_bodies
+        ]
+        
+        pos = np.array([b.position for b in current_bodies])
+        vel = np.array([b.velocity for b in current_bodies])
+        masses = np.array([b.mass for b in current_bodies])
+        ke = 0.5 * np.sum(masses * np.sum(vel**2, axis=-1))
+        
+        pe = 0.0
+        n = len(current_bodies)
+        for i in range(n):
+            for j in range(i + 1, n):
+                dist = np.linalg.norm(pos[i] - pos[j]) + r.softening
+                pe -= r.g_grav * masses[i] * masses[j] / dist
+                
+        trajectory.append({
+            "step": step,
+            "time": round(step * r.dt, 4),
+            "bodies": body_snapshots,
+            "kinetic_energy": round(float(ke), 4),
+            "potential_energy": round(float(pe), 4),
+            "total_energy": round(float(ke + pe), 4),
+        })
+        current_bodies = engine.step(current_bodies)
+        
+    e_init = trajectory[0]["total_energy"]
+    e_final = trajectory[-1]["total_energy"]
+    drift_pct = round(abs(e_final - e_init) / max(abs(e_init), 1e-6) * 100, 6)
+    
+    return {
+        "world_id": cfg.world_id,
+        "total_steps": r.steps,
+        "dt": r.dt,
+        "initial_energy": e_init,
+        "final_energy": e_final,
+        "energy_drift_pct": drift_pct,
+        "trajectory": trajectory,
+    }
 
 
 # ---------------------------------------------------------------------------
